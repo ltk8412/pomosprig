@@ -1,31 +1,34 @@
-use anyhow::{Result, ensure};
-#[derive(Debug, Clone, PartialEq, Eq)]
+use serde::{Deserialize, Deserializer};
+use std::time::Duration;
+fn minutes<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Duration, D::Error> {
+    let value = u32::deserialize(deserializer)?;
+    if value == 0 {
+        return Err(serde::de::Error::custom(
+            "Duration must be at least one minute",
+        ));
+    }
+    Ok(Duration::from_secs(u64::from(value) * 60))
+}
+#[derive(serde::Deserialize, Debug, Clone, PartialEq, Eq)]
 pub struct Profile {
-    pub id: Option<i64>,
     pub name: String,
-    pub focus: u32,
-    pub short: u32,
-    pub long: u32,
+    #[serde(rename = "focus_minutes", deserialize_with = "minutes")]
+    pub focus: Duration,
+    #[serde(rename = "short_break_minutes", deserialize_with = "minutes")]
+    pub short: Duration,
+    #[serde(rename = "long_break_minutes", deserialize_with = "minutes")]
+    pub long: Duration,
+    #[serde(rename = "short_breaks_before_long")]
     pub breaks: u32,
 }
 impl Default for Profile {
     fn default() -> Self {
         Self {
-            id: None,
             name: "Default".into(),
-            focus: 25,
-            short: 5,
-            long: 15,
+            focus: Duration::from_secs(25 * 60),
+            short: Duration::from_secs(5 * 60),
+            long: Duration::from_secs(15 * 60),
             breaks: 3,
         }
-    }
-}
-impl Profile {
-    pub fn validate(&self) -> Result<()> {
-        ensure!(!self.name.trim().is_empty(), "Enter a profile name");
-        ensure!(self.focus > 0, "Focus must be at least one minute");
-        ensure!(self.short > 0, "Short break must be at least one minute");
-        ensure!(self.long > 0, "Long break must be at least one minute");
-        Ok(())
     }
 }

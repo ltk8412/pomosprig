@@ -1,18 +1,13 @@
 # PomoSprig
 
-A Pomodoro timer in Rust / GPUI.
+A compact Linux Pomodoro and countdown timer built with Rust and GPUI.
 
-Features:
+- Alternate focus with short and long breaks using named Pomodoro presets.
+- Run one timer at a time. The Timer tab supports saved countdown presets and an editable minutes:seconds duration.
+- Confirm a reason before pausing. Keep a separate note draft for each timer.
+- Configure presets and sound in the XDG configuration directory. Reload settings while both timers are ready.
+- Store sessions, pause intervals and drafts locally in SQLite. Show completed focus and countdown totals by local day.
+- Close to the system tray and keep timing. Quit from the tray menu.
+- Build the Linux AppImage with GitHub Actions. Use the shared justfile for development, tests, and builds.
 
-- Start in a small, unobtrusive timer window.
-- Close to the system tray to keep timing. Quit only from the tray menu.
-- Pomodoro timer (long break / short break). Standard default.
-- Profile to save settings:
-  - Long break / short break time, session time in minutes.
-  - Session and break setup (how many short break before long break)
-- Optional session note.
-- Short, optional sounds for the start and end of focus sessions and breaks.
-- Track sessions with local sqlite. and UI for viewing saved data in total time. Group by day.
-- Github Action for AppImage build on linux.
-
-Use `just` for development and build commands. Establish coding convention and directory structure for the project.
+See [configuration and controls](README.md#using-the-timers) and [plan 04](docs/plans/04-config-and-countdown.md).

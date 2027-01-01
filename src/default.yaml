@@ -1,0 +1,20 @@
+sound: true
+active_pomodoro_preset: Default
+pomodoro_presets:
+  - name: Default
+    focus_minutes: 25
+    short_break_minutes: 5
+    long_break_minutes: 15
+    short_breaks_before_long: 3
+  - name: Deep work
+    focus_minutes: 50
+    short_break_minutes: 10
+    long_break_minutes: 20
+    short_breaks_before_long: 2
+timer_presets:
+  - name: Tea
+    time: "03:30"
+  - name: Stretch
+    time: "05:00"
+  - name: Reading
+    time: "15:00"

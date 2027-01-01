@@ -17,7 +17,7 @@ icons!(
     "player-pause",
     "rotate-clockwise",
     "clock",
-    "user",
+    "tomato",
     "history",
     "volume",
     "volume-off"

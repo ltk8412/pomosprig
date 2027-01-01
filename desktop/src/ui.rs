@@ -5,29 +5,30 @@ use gpui_component::{
     tooltip::Tooltip,
 };
 use pomosprig::{
-    profile::Profile,
+    app::{Mode, Model, wall_now},
+    config::{display, duration},
+    storage::local_time,
     timer::{Phase, State},
 };
 use std::{rc::Rc, time::Instant};
-
 #[derive(PartialEq, Clone, Copy)]
 enum Page {
-    Clock,
-    Profiles,
+    Timer(Mode),
     History,
 }
-struct Editor {
-    id: Option<i64>,
-    fields: Vec<Entity<InputState>>,
+struct PauseForm {
+    mode: Mode,
+    id: String,
+    reason: Entity<InputState>,
 }
 pub struct View {
     session: Rc<Session>,
     page: Page,
-    note: Option<Entity<InputState>>,
-    editor: Option<Editor>,
-    saving_profile: bool,
+    notes: Vec<Entity<InputState>>,
+    time: Option<Entity<InputState>>,
+    form: Option<PauseForm>,
     expanded: Option<String>,
-    seconds: u64,
+    seconds: [u64; 2],
 }
 fn button<F: Fn(&mut View, &mut Window, &mut Context<View>) + 'static>(
     id: &str,
@@ -38,11 +39,11 @@ fn button<F: Fn(&mut View, &mut Window, &mut Context<View>) + 'static>(
 ) -> gpui::Stateful<Div> {
     let icon = match id {
         "Timer" => Some("clock"),
-        "Profiles" => Some("user"),
+        "Pomodoro" => Some("tomato"),
         "History" => Some("history"),
         "start" if label == "Pause" => Some("player-pause"),
         "start" => Some("player-play"),
-        "reset" => Some("rotate-clockwise"),
+        "reset" | "reload" => Some("rotate-clockwise"),
         "sound-on" => Some("volume"),
         "sound-off" => Some("volume-off"),
         _ => None,
@@ -81,366 +82,384 @@ impl View {
     pub fn new(session: Rc<Session>) -> Self {
         Self {
             session,
-            page: Page::Clock,
-            note: None,
-            editor: None,
-            saving_profile: false,
+            page: Page::Timer(Mode::Pomodoro),
+            notes: vec![],
+            time: None,
+            form: None,
             expanded: None,
-            seconds: 0,
+            seconds: [0; 2],
         }
     }
-    pub fn close_to_tray(&self, window: &Window, cx: &gpui::App) -> bool {
-        if !self.session.online.get() {
+    pub fn close_to_tray(&self, window: &Window, _cx: &gpui::App) -> bool {
+        if self.session.online.get() {
+            true
+        } else {
             window.minimize_window();
-            return false;
-        }
-        self.sync_note(cx);
-        true
-    }
-    fn sync_note(&self, cx: &gpui::App) {
-        if let Some(note) = &self.note {
-            self.session
-                .model
-                .borrow_mut()
-                .set_draft(&note.read(cx).value());
+            false
         }
     }
-    fn restore_note(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        if self.note.is_none() && self.session.model.borrow().timer.phase == Phase::Focus {
-            let text = self.session.model.borrow().draft().to_owned();
-            let input = cx.new(|cx| {
-                InputState::new(w, cx)
-                    .placeholder("Session note")
-                    .default_value(text)
-            });
-            cx.subscribe(&input, |view, input, event: &InputEvent, cx| {
-                if matches!(event, InputEvent::Change) {
-                    view.session
-                        .model
-                        .borrow_mut()
-                        .set_draft(&input.read(cx).value());
-                }
-            })
-            .detach();
-            self.note = Some(input);
+    fn change(&self, apply: impl FnOnce(&mut Model) -> anyhow::Result<()>) {
+        let mut m = self.session.model.borrow_mut();
+        let result = apply(&mut m);
+        m.report(result);
+    }
+    fn inputs(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if self.notes.is_empty() {
+            for mode in [Mode::Pomodoro, Mode::Countdown] {
+                let text = self.session.model.borrow().draft(mode).to_owned();
+                let input = cx.new(|cx| {
+                    InputState::new(w, cx)
+                        .placeholder("Session note")
+                        .default_value(text)
+                });
+                cx.subscribe(&input, move |v, input, event: &InputEvent, cx| {
+                    if matches!(event, InputEvent::Change) {
+                        v.session
+                            .model
+                            .borrow_mut()
+                            .set_draft(mode, input.read(cx).value().to_string());
+                    }
+                })
+                .detach();
+                self.notes.push(input);
+            }
+        }
+        if self.session.model.borrow().countdown.state != State::Ready {
+            self.time = None;
+        } else if self.time.is_none() {
+            self.refresh_time(w, cx);
         }
     }
-    fn advance(&mut self, toggle: bool, cx: &mut Context<Self>) {
-        let now = Instant::now();
-        let event = self.session.model.borrow_mut().advance(now, toggle);
-        let secs = self
-            .session
-            .model
-            .borrow()
-            .timer
-            .left(now)
-            .as_secs_f64()
-            .ceil() as u64;
-        if secs != self.seconds || event.is_some() {
-            self.seconds = secs;
-            cx.notify()
-        }
+    // Replace the editor after a preset or reload. Ignore delayed events from retired editors.
+    fn refresh_time(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let value = self.session.model.borrow().countdown.input.clone();
+        let input = cx.new(|cx| {
+            InputState::new(w, cx)
+                .placeholder("Minutes:seconds")
+                .default_value(value)
+        });
+        cx.subscribe(&input, |v, input, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Change) && v.time.as_ref() == Some(&input) {
+                v.session
+                    .model
+                    .borrow_mut()
+                    .edit_time(input.read(cx).value().to_string());
+                cx.notify();
+            }
+        })
+        .detach();
+        self.time = Some(input);
     }
     pub fn poll(&mut self, cx: &mut Context<Self>) {
-        if self.session.model.borrow_mut().poll() {
-            if self.saving_profile && self.session.model.borrow().error.is_none() {
-                self.editor = None;
-                self.page = Page::Clock;
-            }
-            self.saving_profile = false;
+        let now = Instant::now();
+        let mut m = self.session.model.borrow_mut();
+        let before = [m.timer.state, m.countdown.state];
+        let error = m.error.clone();
+        m.maintain(now, wall_now());
+        let seconds = [Mode::Pomodoro, Mode::Countdown]
+            .map(|mode| m.left(mode, now).as_secs_f64().ceil() as u64);
+        if self
+            .form
+            .as_ref()
+            .is_some_and(|f| m.run_id(f.mode) != Some(f.id.as_str()))
+        {
+            self.form = None;
             cx.notify();
         }
-        self.advance(false, cx);
-    }
-    fn clock(&self, cx: &Context<Self>) -> Div {
-        let timer = &self.session.model.borrow().timer;
-        let name = match timer.phase {
-            Phase::Focus => "Focus",
-            Phase::Long => "Long break",
-            Phase::Short => "Short break",
-        };
-        let action = match timer.state {
-            State::Ready => "Start",
-            State::Running(_) => "Pause",
-            State::Paused => "Resume",
-        };
-        let seconds = timer.left(Instant::now()).as_secs_f64().ceil() as u64;
-        let count = u64::from(timer.profile.breaks) + 1;
-        let index = match timer.phase {
-            Phase::Short => u64::from(timer.completed),
-            _ => u64::from(timer.completed) + 1,
-        };
-        let mut body = column()
-            .gap_1()
-            .items_center()
-            .child(
-                div()
-                    .text_size(px(13.))
-                    .text_color(rgb(0x47745a))
-                    .child(format!("{name}   ·   {index} / {count}")),
-            )
-            .child(div().text_size(px(48.)).line_height(px(54.)).child(format!(
-                "{:02}:{:02}",
-                seconds / 60,
-                seconds % 60
-            )))
-            .child(
-                row()
-                    .w_full()
-                    .child(
-                        button("start", action, true, cx, |v, _, cx| v.advance(true, cx))
-                            .flex_1()
-                            .h(px(34.)),
-                    )
-                    .child(
-                        button("reset", "Reset", false, cx, |v, _, _| {
-                            v.session.model.borrow_mut().timer.reset();
-                        })
-                        .flex_1()
-                        .h(px(34.)),
-                    ),
-            );
-        if timer.phase == Phase::Focus
-            && let Some(note) = &self.note
+        if before != [m.timer.state, m.countdown.state]
+            || seconds != self.seconds
+            || error != m.error
         {
-            body = body.child(Input::new(note))
-        }
-        body
-    }
-    fn edit(&mut self, p: Profile, w: &mut Window, cx: &mut Context<Self>) {
-        self.session.model.borrow_mut().error = None;
-        let fields = [
-            p.name,
-            p.focus.to_string(),
-            p.short.to_string(),
-            p.long.to_string(),
-            p.breaks.to_string(),
-        ]
-        .into_iter()
-        .map(|value| cx.new(|cx| InputState::new(w, cx).default_value(value)))
-        .collect();
-        self.editor = Some(Editor { id: p.id, fields })
-    }
-    fn apply_profile(&mut self, profile: Profile) {
-        if !self.session.model.borrow().busy() {
-            self.saving_profile = true;
-            self.session.model.borrow_mut().save(profile);
+            self.seconds = seconds;
+            cx.notify();
         }
     }
-    fn save(&mut self, cx: &Context<Self>) {
-        let Some(e) = &self.editor else { return };
-        let val = |i: usize| e.fields[i].read(cx).value().to_string();
-        let number = |i, name: &str| {
-            val(i)
-                .trim()
-                .parse::<u32>()
-                .map_err(|_| format!("{name} must be a whole number ≥ 0"))
-        };
-        let parsed = (|| {
-            let p = Profile {
-                id: e.id,
-                name: val(0),
-                focus: number(1, "Focus")?,
-                short: number(2, "Short break")?,
-                long: number(3, "Long break")?,
-                breaks: number(4, "Short break count")?,
-            };
-            p.validate().map_err(|e| e.to_string())?;
-            Ok::<_, String>(p)
-        })();
-        match parsed {
-            Ok(p) => self.apply_profile(p),
-            Err(e) => self.session.model.borrow_mut().error = Some(e),
+    fn action(&mut self, mode: Mode, w: &mut Window, cx: &mut Context<Self>) {
+        if matches!(self.session.model.borrow().state(mode), State::Running(_)) {
+            let id = self.session.model.borrow().run_id(mode).unwrap().to_owned();
+            let reason = cx.new(|cx| InputState::new(w, cx).placeholder("Reason for pausing"));
+            cx.subscribe(&reason, |_, _, _: &InputEvent, cx| cx.notify())
+                .detach();
+            reason.update(cx, |input, cx| input.focus(w, cx));
+            self.form = Some(PauseForm { mode, id, reason });
+        } else {
+            self.change(|m| m.start(mode, Instant::now(), wall_now()));
         }
     }
-    fn profiles(&self, cx: &Context<Self>) -> Div {
-        let mut body = column();
-        if !self.session.model.borrow().timer.editable() {
-            return body.child("Profiles can be changed before starting focus.");
-        }
-        if let Some(e) = &self.editor {
-            body = body.child(
-                row()
-                    .child(button("save", "Save & use", true, cx, |v, _, cx| {
-                        v.save(cx)
-                    }))
-                    .child(button("cancel", "Cancel", false, cx, |v, _, _| {
-                        v.editor = None;
-                        v.session.model.borrow_mut().error = None;
-                    })),
+    fn confirm(&mut self, cx: &Context<Self>) {
+        if let Some(f) = &self.form {
+            let result = self.session.model.borrow_mut().pause(
+                f.mode,
+                &f.id,
+                &f.reason.read(cx).value(),
+                Instant::now(),
+                wall_now(),
             );
-            for (field, label) in e.fields.iter().zip([
-                "Profile name",
-                "Focus (min)",
-                "Short break (min)",
-                "Long break (min)",
-                "Short breaks before long break",
-            ]) {
-                body = body.child(label).child(Input::new(field));
+            if result.is_ok() {
+                self.form = None;
             }
-            return body;
+            self.session.model.borrow_mut().report(result);
         }
-        body = body.child(button("create", "+ New profile", true, cx, |v, w, cx| {
-            v.edit(
-                Profile {
-                    name: String::new(),
-                    ..Profile::default()
-                },
-                w,
-                cx,
-            )
-        }));
-        for (i, p) in self.session.model.borrow().data.profiles.iter().enumerate() {
-            let profile = p.clone();
-            let edit = p.clone();
-            body = body.child(
-                row()
-                    .justify_between()
-                    .child(format!("{}{}", if i == 0 { "✓ " } else { "" }, p.name))
-                    .when(i != 0, |r| {
-                        r.child(button(
-                            &format!("use{i}"),
-                            "Use",
-                            true,
-                            cx,
-                            move |v, _, _| v.apply_profile(profile.clone()),
-                        ))
-                    })
-                    .child(button(
-                        &format!("edit{i}"),
-                        "Edit",
-                        false,
+    }
+    fn timer_page(&self, mode: Mode, cx: &Context<Self>) -> Div {
+        let m = self.session.model.borrow();
+        let state = m.state(mode);
+        let ready = state == State::Ready;
+        let mut presets = row().flex_wrap();
+        let mut body = column().items_center();
+        match mode {
+            Mode::Pomodoro => {
+                for (i, p) in m.settings.config.pomodoro_presets.iter().enumerate() {
+                    let name = p.name.clone();
+                    presets = presets.child(control(
+                        &format!("p{i}"),
+                        &p.name,
+                        m.timer.profile.name == p.name,
+                        m.timer.editable(),
                         cx,
-                        move |v, w, cx| v.edit(edit.clone(), w, cx),
-                    )),
-            );
+                        move |v, _, _| v.change(|m| m.select(&name)),
+                    ));
+                }
+                let phase = match m.timer.phase {
+                    Phase::Focus => "Focus",
+                    Phase::Short => "Short break",
+                    Phase::Long => "Long break",
+                };
+                let index = u64::from(m.timer.completed) + u64::from(m.timer.phase != Phase::Short);
+                body = body.child(presets).child(format!(
+                    "{phase} · {index} / {}",
+                    u64::from(m.timer.profile.breaks) + 1
+                ));
+                if !m.timer.editable() && m.timer.profile != *m.settings.config.active() {
+                    body = body.child("Preset change applies at the next focus session");
+                }
+            }
+            Mode::Countdown => {
+                for (i, p) in m.settings.config.timer_presets.iter().enumerate() {
+                    let p = p.clone();
+                    let label = p.name.clone();
+                    presets = presets.child(control(
+                        &format!("t{i}"),
+                        &label,
+                        m.countdown.preset.as_ref() == Some(&label),
+                        ready,
+                        cx,
+                        move |v, w, cx| {
+                            v.session
+                                .model
+                                .borrow_mut()
+                                .countdown
+                                .edit(display(p.time.as_secs()), Some(p.name.clone()));
+                            v.refresh_time(w, cx);
+                        },
+                    ));
+                }
+                body = body.child(presets);
+                if ready {
+                    body = body
+                        .child("Initial time (minutes:seconds)")
+                        .child(Input::new(self.time.as_ref().unwrap()));
+                    if let Err(e) = duration(&m.countdown.input) {
+                        body = body.child(e.to_string());
+                    }
+                }
+            }
+        }
+        if mode == Mode::Pomodoro || !ready {
+            body = body.child(div().text_size(px(42.)).child(display(
+                m.left(mode, Instant::now()).as_secs_f64().ceil() as u64,
+            )));
+        }
+        let action = match state {
+            State::Ready => "Start",
+            State::Paused => "Resume",
+            State::Running(_) => "Pause",
+        };
+        let blocked = matches!(m.state(mode.other()), State::Running(_));
+        let enabled = !blocked
+            && !m.needs_retry()
+            && (mode != Mode::Countdown || !ready || duration(&m.countdown.input).is_ok());
+        body = body.child(
+            row()
+                .w_full()
+                .child(
+                    control("start", action, true, enabled, cx, move |v, w, cx| {
+                        v.action(mode, w, cx)
+                    })
+                    .flex_1(),
+                )
+                .child(
+                    button("reset", "Reset", false, cx, move |v, w, cx| {
+                        v.change(|m| m.reset(mode, wall_now()));
+                        if mode == Mode::Countdown {
+                            v.refresh_time(w, cx);
+                        }
+                    })
+                    .flex_1(),
+                ),
+        );
+        if blocked {
+            body = body.child(format!("Pause {} to use this timer.", mode.other().label()));
+        }
+        if mode == Mode::Countdown || m.timer.phase == Phase::Focus {
+            body = body.child(Input::new(&self.notes[mode as usize]));
         }
         body
     }
     fn history(&self, cx: &Context<Self>) -> Div {
+        let m = self.session.model.borrow();
         let mut body = column();
-        if self.session.model.borrow().data.history.is_empty() {
-            return body.child("Finish a focus session to see it here.");
+        if m.history.is_empty() {
+            return body.child("Finish a focus session or countdown to see it here.");
         }
-        for day in &self.session.model.borrow().data.history {
+        for day in &m.history {
             let date = day.date.clone();
             let open = self.expanded.as_ref() == Some(&date);
             body = body.child(button(
-                &day.date,
+                &date.clone(),
                 &format!(
-                    "{}   {}     {} min",
-                    if open { "−" } else { "+" },
-                    date,
-                    day.total / 60
+                    "{date} · Focus {} · Timer {}",
+                    display(day.focus as u64),
+                    display(day.countdown as u64)
                 ),
-                false,
+                open,
                 cx,
                 move |v, _, _| v.expanded = (!open).then(|| date.clone()),
             ));
             if open {
-                for s in &day.entries {
+                for entry in &day.entries {
+                    let label = if entry.timer { "Timer" } else { "Pomodoro" };
+                    let timestamp =
+                        |wall| local_time(wall, "%Y-%m-%d %H:%M:%S").unwrap_or_default();
                     body = body.child(format!(
-                        "{} min   {}",
-                        s.seconds / 60,
-                        s.note.as_deref().unwrap_or("")
-                    ))
+                        "{label} · {}\n{} – {}\n{}",
+                        display(entry.seconds as u64),
+                        timestamp(entry.started),
+                        timestamp(entry.finished),
+                        entry.note.as_deref().unwrap_or("")
+                    ));
                 }
             }
         }
         body
     }
 }
+fn control<F: Fn(&mut View, &mut Window, &mut Context<View>) + 'static>(
+    id: &str,
+    label: &str,
+    primary: bool,
+    enabled: bool,
+    cx: &Context<View>,
+    f: F,
+) -> gpui::Stateful<Div> {
+    button(id, label, primary, cx, move |v, w, cx| {
+        if enabled {
+            f(v, w, cx)
+        }
+    })
+    .when(!enabled, |b| b.opacity(0.45).cursor_default())
+}
 impl Render for View {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.restore_note(window, cx);
-        let mut nav = row().w_full().gap_1();
-        for (label, page) in [
-            ("Timer", Page::Clock),
-            ("Profiles", Page::Profiles),
-            ("History", Page::History),
-        ] {
-            let selected = self.page == page;
-            nav = nav.child(
-                button(label, label, selected, cx, move |v, _, _| {
-                    v.page = page;
-                    v.editor = None;
-                    if v.session.model.borrow().retry.is_none() {
-                        v.session.model.borrow_mut().error = None;
-                    }
-                })
-                .flex_1()
-                .px_1()
-                .h(px(28.)),
-            )
+    fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.inputs(w, cx);
+        let m = self.session.model.borrow();
+        let sound = m.settings.config.sound;
+        let idle = m.idle();
+        let retry = m.needs_retry();
+        let mut layout = column().p_3().text_size(px(14.)).text_color(rgb(0x163e30));
+        for msg in [&m.config_warning, &m.error].into_iter().flatten() {
+            layout = layout.child(div().text_color(rgb(0x983a29)).child(msg.clone()));
         }
-        let sound = self.session.model.borrow().data.sound;
-        nav = nav.child(
-            button(
-                if sound { "sound-on" } else { "sound-off" },
-                "",
-                false,
-                cx,
-                |v, _, _| v.session.model.borrow_mut().toggle_sound(),
-            )
-            .size(px(28.))
-            .px_0()
-            .tooltip(move |w, cx| {
-                Tooltip::new(if sound {
-                    "Mute timer sounds"
-                } else {
-                    "Enable timer sounds"
-                })
-                .build(w, cx)
-            }),
-        );
-        let body = match self.page {
-            Page::Clock => self.clock(cx),
-            Page::Profiles => self.profiles(cx),
-            Page::History => self.history(cx),
-        };
-        let mut layout = column()
-            .p_3()
-            .text_size(px(14.))
-            .text_color(rgb(0x163e30))
-            .child(nav);
-        if let Some(e) = &self.session.model.borrow().error {
-            layout = layout.child(div().text_color(rgb(0x983a29)).child(e.clone()))
-        }
-        if let Some(error) = &self.session.model.borrow().draft_error {
+        drop(m);
+        if let Some(f) = &self.form {
             layout = layout
-                .child(div().text_color(rgb(0x983a29)).child(error.clone()))
-                .child(button(
-                    "retry-note",
-                    "Retry note save",
-                    true,
+                .child(format!("Pause {}", f.mode.label()))
+                .child(Input::new(&f.reason))
+                .child(
+                    row()
+                        .child(control(
+                            "confirm",
+                            "Confirm pause",
+                            true,
+                            !f.reason.read(cx).value().trim().is_empty(),
+                            cx,
+                            |v, _, cx| v.confirm(cx),
+                        ))
+                        .child(button("cancel", "Cancel", false, cx, |v, _, _| {
+                            v.form = None
+                        })),
+                );
+        } else {
+            let mut nav = row().gap_1();
+            for (page, label) in [
+                (Page::Timer(Mode::Pomodoro), "Pomodoro"),
+                (Page::Timer(Mode::Countdown), "Timer"),
+                (Page::History, "History"),
+            ] {
+                nav = nav.child(button(
+                    label,
+                    label,
+                    self.page == page,
                     cx,
-                    |v, _, _| v.session.model.borrow_mut().flush_draft(),
+                    move |v, _, _| v.page = page,
                 ));
-        }
-        if self.session.model.borrow().retry.is_some() {
-            layout = layout.child(
-                row()
-                    .child(button("retry", "Retry save", true, cx, |v, _, _| {
-                        v.session.model.borrow_mut().retry()
-                    }))
-                    .child(button(
-                        "discard",
-                        "Discard session",
-                        false,
-                        cx,
-                        |v, _, _| {
-                            let mut model = v.session.model.borrow_mut();
-                            model.retry = None;
-                            model.error = None;
-                        },
-                    )),
-            )
+            }
+            nav = nav.child(
+                control("reload", "", false, idle, cx, |v, w, cx| {
+                    v.change(Model::reload);
+                    v.refresh_time(w, cx);
+                })
+                .size(px(28.))
+                .px_0()
+                .tooltip(move |w, cx| {
+                    Tooltip::new(if idle {
+                        "Reload config"
+                    } else {
+                        "Reload config when both timers are idle"
+                    })
+                    .build(w, cx)
+                }),
+            );
+            nav = nav.child(
+                button(
+                    if sound { "sound-on" } else { "sound-off" },
+                    "",
+                    false,
+                    cx,
+                    |v, _, _| v.change(Model::sound),
+                )
+                .size(px(28.))
+                .px_0()
+                .tooltip(move |w, cx| {
+                    Tooltip::new(if sound {
+                        "Mute sounds"
+                    } else {
+                        "Enable sounds"
+                    })
+                    .build(w, cx)
+                }),
+            );
+            layout = layout.child(nav);
+            if retry {
+                layout = layout.child(button("retry", "Retry save", true, cx, |v, _, _| {
+                    v.change(Model::retry)
+                }));
+            }
+            layout = layout.child(match self.page {
+                Page::Timer(m) => self.timer_page(m, cx),
+                Page::History => self.history(cx),
+            });
         }
         div()
             .id("scroll")
             .size_full()
             .bg(rgb(0xf7f8f2))
             .overflow_y_scroll()
-            .child(layout.child(body))
+            .capture_key_down(cx.listener(|v, e: &gpui::KeyDownEvent, _, cx| {
+                if e.keystroke.key == "escape" && v.form.take().is_some() {
+                    cx.notify();
+                }
+            }))
+            .child(layout)
     }
 }

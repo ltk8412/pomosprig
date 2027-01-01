@@ -1,202 +1,354 @@
 use crate::{
     audio::{Audio, Cue},
-    profile::Profile,
-    storage::{Data, Session, Store},
-    timer::{Event, Timer},
+    config::{self, Settings},
+    countdown::Countdown,
+    storage::{Day, Store},
+    timer::{Phase, State, Timer},
 };
-use anyhow::{Context, Result};
-use chrono::{DateTime, Utc};
+use anyhow::{Context, Result, ensure};
 use std::{
-    path::PathBuf,
-    sync::mpsc::{Receiver, Sender, channel},
-    time::Instant,
+    fs::File,
+    time::{Duration, Instant},
 };
+use uuid::Uuid;
 
-enum Write {
-    Draft(String),
-    Profile(Profile),
-    Sound(bool),
-    Finished(Session),
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Mode {
+    Pomodoro,
+    Countdown,
+}
+impl Mode {
+    pub fn other(self) -> Self {
+        match self {
+            Self::Pomodoro => Self::Countdown,
+            Self::Countdown => Self::Pomodoro,
+        }
+    }
+    fn key(self) -> &'static str {
+        match self {
+            Self::Pomodoro => "focus",
+            Self::Countdown => "countdown",
+        }
+    }
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Pomodoro => "Pomodoro",
+            Self::Countdown => "Timer",
+        }
+    }
+}
+struct Completion {
+    id: String,
+    end: i64,
+    seconds: i64,
+    note: Option<String>,
 }
 pub struct Model {
-    pub data: Data,
+    pub settings: Settings,
     pub timer: Timer,
+    pub countdown: Countdown,
+    pub history: Vec<Day>,
     pub error: Option<String>,
-    phase_start: Option<DateTime<Utc>>,
-    pending: usize,
-    draft: String,
-    saving_draft: bool,
-    pub draft_error: Option<String>,
-    pub retry: Option<Session>,
-    requests: Sender<Write>,
-    responses: Receiver<(Write, Result<Option<Data>>)>,
+    pub config_warning: Option<String>,
+    db: Store,
+    runs: [Option<String>; 2],
+    drafts: [String; 2],
+    dirty: [bool; 2],
+    pending: Option<Completion>,
     audio: Box<dyn Fn(Option<Cue>)>,
+    _lock: Option<File>,
 }
 impl Model {
     pub fn open() -> Result<Self> {
-        let base = std::env::var_os("XDG_DATA_HOME")
-            .map(PathBuf::from)
-            .filter(|p| p.is_absolute())
-            .or_else(|| std::env::var_os("HOME").map(|p| PathBuf::from(p).join(".local/share")))
-            .context("Set HOME or XDG_DATA_HOME")?
-            .join("pomosprig");
+        let base = config::app_dir("XDG_DATA_HOME", ".local/share")?;
         std::fs::create_dir_all(&base)?;
+        let lock = File::create(base.join("session.lock"))?;
+        lock.try_lock()
+            .context("Another PomoSprig instance is using this database")?;
+        let (settings, warning) =
+            Settings::open(config::app_dir("XDG_CONFIG_HOME", ".config")?.join("config.yaml"));
         let audio = Audio::default();
-        Self::new(Store::open(base.join("history.sqlite3"))?, move |cue| {
-            audio.set(cue)
-        })
+        let mut model = Self::new(
+            Store::open(base.join("history.sqlite3"))?,
+            settings,
+            move |cue| audio.set(cue),
+        )?;
+        model._lock = Some(lock);
+        model.config_warning = warning;
+        Ok(model)
     }
-    pub fn new(mut db: Store, audio: impl Fn(Option<Cue>) + 'static) -> Result<Self> {
-        let data = db.load()?;
-        let draft = db.draft()?;
-        let (requests, rx) = channel();
-        let (tx, responses) = channel();
-        std::thread::spawn(move || {
-            for job in rx {
-                let result = match &job {
-                    Write::Draft(text) => db.save_draft(text),
-                    Write::Profile(p) => db.save_profile(p),
-                    Write::Sound(enabled) => db.sound(*enabled),
-                    Write::Finished(s) => db.record(s),
-                }
-                .and_then(|_| match job {
-                    Write::Draft(_) => Ok(None),
-                    _ => db.load().map(Some),
-                });
-                if tx.send((job, result)).is_err() {
-                    break;
-                }
-            }
-        });
+    pub fn new(
+        db: Store,
+        settings: Settings,
+        audio: impl Fn(Option<Cue>) + 'static,
+    ) -> Result<Self> {
+        let timer = Timer::new(settings.config.active().clone());
+        let p = &settings.config.timer_presets[0];
+        let countdown = Countdown::new(&p.name, p.time);
         Ok(Self {
-            timer: Timer::new(data.profiles[0].clone()),
-            data,
-            requests,
-            responses,
-            audio: Box::new(audio),
-            phase_start: None,
-            pending: 0,
-            draft,
-            saving_draft: false,
-            draft_error: None,
+            history: db.history()?,
+            drafts: [db.draft("focus")?, db.draft("countdown")?],
+            dirty: [false; 2],
+            runs: Default::default(),
+            pending: None,
+            config_warning: None,
             error: None,
-            retry: None,
+            timer,
+            countdown,
+            db,
+            settings,
+            audio: Box::new(audio),
+            _lock: None,
         })
     }
-    fn submit(&mut self, job: Write) {
-        self.pending += 1;
-        self.error = None;
-        self.requests.send(job).expect("database worker stopped");
-    }
-    pub fn save(&mut self, p: Profile) {
-        if self.timer.editable() && self.pending == 0 {
-            self.submit(Write::Profile(p))
+    pub fn state(&self, mode: Mode) -> State {
+        match mode {
+            Mode::Pomodoro => self.timer.state,
+            Mode::Countdown => self.countdown.state,
         }
     }
-    pub fn toggle_sound(&mut self) {
-        if self.pending == 0 {
-            self.data.sound = !self.data.sound;
-            if !self.data.sound {
-                (self.audio)(None)
+    pub fn left(&self, mode: Mode, now: Instant) -> Duration {
+        match mode {
+            Mode::Pomodoro => self.timer.left(now),
+            Mode::Countdown => self.countdown.left(now),
+        }
+    }
+    pub fn idle(&self) -> bool {
+        self.timer.state == State::Ready && self.countdown.state == State::Ready
+    }
+    pub fn reload(&mut self) -> Result<()> {
+        ensure!(self.idle(), "Reset or finish both timers before reloading");
+        self.settings.reload()?;
+        self.config_warning = None;
+        self.apply_profile();
+        if let Some(name) = self.countdown.preset.clone() {
+            if let Some(p) = self
+                .settings
+                .config
+                .timer_presets
+                .iter()
+                .find(|p| p.name == name)
+            {
+                self.countdown = Countdown::new(&p.name, p.time);
+            } else {
+                self.countdown.preset = None;
             }
-            self.submit(Write::Sound(self.data.sound))
+        }
+        if !self.settings.config.sound {
+            (self.audio)(None);
+        }
+        Ok(())
+    }
+    fn apply_profile(&mut self) {
+        if self.timer.editable() && self.timer.profile != *self.settings.config.active() {
+            self.timer = Timer::new(self.settings.config.active().clone());
         }
     }
-    pub fn retry(&mut self) {
-        if let Some(s) = self.retry.take() {
-            self.submit(Write::Finished(s))
+    pub fn select(&mut self, name: &str) -> Result<()> {
+        ensure!(self.timer.editable(), "Wait until focus is ready");
+        if self.timer.profile.name != name {
+            self.settings.select(name)?;
+            self.apply_profile();
+        }
+        Ok(())
+    }
+    pub fn edit_time(&mut self, input: String) {
+        let value = config::duration(&input).ok();
+        let preset = self
+            .settings
+            .config
+            .timer_presets
+            .iter()
+            .find(|p| Some(p.time) == value)
+            .map(|p| p.name.clone());
+        self.countdown.edit(input, preset);
+    }
+    pub fn sound(&mut self) -> Result<()> {
+        self.settings.sound()?;
+        if !self.settings.config.sound {
+            (self.audio)(None);
+        }
+        Ok(())
+    }
+    fn cue(&self, cue: Cue) {
+        if self.settings.config.sound {
+            (self.audio)(Some(cue));
         }
     }
-    pub fn draft(&self) -> &str {
-        &self.draft
+    pub fn draft(&self, m: Mode) -> &str {
+        &self.drafts[m as usize]
     }
-    pub fn set_draft(&mut self, text: &str) {
-        if self.draft != text {
-            text.clone_into(&mut self.draft);
-            self.flush_draft();
+    pub fn set_draft(&mut self, m: Mode, text: String) {
+        self.drafts[m as usize] = text;
+        self.dirty[m as usize] = true;
+    }
+    pub fn flush_drafts(&mut self) -> Result<()> {
+        for m in [Mode::Pomodoro, Mode::Countdown] {
+            if self.dirty[m as usize] {
+                self.db.save_draft(m.key(), self.draft(m))?;
+                self.dirty[m as usize] = false;
+            }
         }
+        Ok(())
     }
-    // Coalesce edits while SQLite is writing. Only the latest value needs to survive.
-    pub fn flush_draft(&mut self) {
-        if !self.saving_draft {
-            self.saving_draft = true;
-            self.draft_error = None;
-            self.requests
-                .send(Write::Draft(self.draft.clone()))
-                .expect("database worker stopped");
+    pub fn run_id(&self, m: Mode) -> Option<&str> {
+        self.runs[m as usize].as_deref()
+    }
+    pub fn start(&mut self, m: Mode, now: Instant, wall: i64) -> Result<()> {
+        ensure!(
+            !matches!(self.state(m.other()), State::Running(_)),
+            "Pause {} first",
+            m.other().label()
+        );
+        ensure!(
+            self.pending.is_none(),
+            "Retry saving the last session first"
+        );
+        let state = self.state(m);
+        ensure!(
+            !matches!(state, State::Running(_)),
+            "Session already running"
+        );
+        let fresh = state == State::Ready;
+        let duration = if m == Mode::Countdown && fresh {
+            Some(config::duration(&self.countdown.input)?)
+        } else {
+            None
+        };
+        if fresh {
+            let id = Uuid::new_v4().to_string();
+            let phase = match m {
+                Mode::Countdown => "countdown",
+                Mode::Pomodoro => match self.timer.phase {
+                    Phase::Focus => "focus",
+                    Phase::Long => "long_break",
+                    Phase::Short => "short_break",
+                },
+            };
+            self.db.start(&id, phase, wall)?;
+            self.runs[m as usize] = Some(id);
+        } else {
+            self.db
+                .resume(self.run_id(m).context("Missing session")?, wall)?;
         }
-    }
-    pub fn busy(&self) -> bool {
-        self.pending > 0 || self.saving_draft
-    }
-    pub fn poll(&mut self) -> bool {
-        let mut changed = false;
-        while let Ok((job, result)) = self.responses.try_recv() {
-            if let Write::Draft(text) = job {
-                self.saving_draft = false;
-                if text != self.draft {
-                    self.flush_draft();
-                } else if let Err(e) = result {
-                    self.draft_error = Some(format!("Could not save session note: {e}"));
-                    changed = true;
+        match m {
+            Mode::Pomodoro => {
+                if let Some(e) = self.timer.toggle(now) {
+                    self.cue(e.into());
                 }
+            }
+            Mode::Countdown => {
+                if let Some(d) = duration {
+                    self.countdown.start(now, d);
+                    self.cue(Cue::Click);
+                } else {
+                    self.countdown.state = State::Running(now);
+                }
+            }
+        }
+        Ok(())
+    }
+    pub fn pause(
+        &mut self,
+        m: Mode,
+        id: &str,
+        reason: &str,
+        now: Instant,
+        wall: i64,
+    ) -> Result<()> {
+        ensure!(
+            self.run_id(m) == Some(id) && matches!(self.state(m), State::Running(_)),
+            "This session is no longer running"
+        );
+        if self.left(m, now).is_zero() {
+            return self.tick(now, wall);
+        }
+        let reason = reason.trim();
+        ensure!(!reason.is_empty(), "Enter a pause reason");
+        self.db
+            .pause(id, &Uuid::new_v4().to_string(), wall, reason)?;
+        match m {
+            Mode::Pomodoro => {
+                self.timer.toggle(now);
+            }
+            Mode::Countdown => self.countdown.pause(now),
+        }
+        Ok(())
+    }
+    pub fn reset(&mut self, m: Mode, wall: i64) -> Result<()> {
+        if let Some(id) = &self.runs[m as usize] {
+            self.db.abandon(id, wall)?;
+            self.runs[m as usize] = None;
+        }
+        match m {
+            Mode::Pomodoro => {
+                self.timer.reset();
+                self.apply_profile();
+            }
+            Mode::Countdown => self.countdown.reset(),
+        }
+        Ok(())
+    }
+    pub fn tick(&mut self, now: Instant, wall: i64) -> Result<()> {
+        for m in [Mode::Pomodoro, Mode::Countdown] {
+            if !matches!(self.state(m), State::Running(_)) || !self.left(m, now).is_zero() {
                 continue;
             }
-            changed = true;
-            self.pending -= 1;
-            match result {
-                Ok(None) => unreachable!("only drafts skip reloading"),
-                Ok(Some(data)) => {
-                    if matches!(job, Write::Profile(_)) {
-                        self.timer = Timer::new(data.profiles[0].clone())
-                    }
-                    self.data = data;
+            let (seconds, save_note, cue) = match m {
+                Mode::Countdown => {
+                    let seconds = self.countdown.initial().as_secs();
+                    self.countdown.reset();
+                    (seconds, true, Cue::Chime)
                 }
-                Err(e) => {
-                    if let Write::Finished(s) = job {
-                        self.retry = Some(s)
-                    }
-                    self.error = Some(e.to_string());
+                Mode::Pomodoro => {
+                    let phase = self.timer.phase;
+                    let seconds = self.timer.duration(phase).as_secs();
+                    let event = self.timer.tick(now).unwrap();
+                    self.apply_profile();
+                    (seconds, phase == Phase::Focus, event.into())
                 }
-            }
+            };
+            self.cue(cue);
+            let text = self.draft(m).trim();
+            let note = (save_note && !text.is_empty()).then(|| text.to_owned());
+            self.pending = Some(Completion {
+                id: self.runs[m as usize].take().unwrap(),
+                end: wall,
+                seconds: seconds as i64,
+                note,
+            });
+            self.retry()?;
         }
-        changed
+        Ok(())
     }
-    pub fn advance(&mut self, now: Instant, toggle: bool) -> Option<Event> {
-        self.advance_at(now, toggle, Utc::now())
+    pub fn needs_retry(&self) -> bool {
+        self.pending.is_some()
     }
-    // The countdown is monotonic. Record wall time separately so timestamps
-    // reflect system sleep as well as pauses.
-    pub fn advance_at(&mut self, now: Instant, toggle: bool, wall: DateTime<Utc>) -> Option<Event> {
-        let event = if toggle {
-            if self.pending > 0 || self.retry.is_some() {
-                return None;
-            }
-            self.timer.toggle(now)
-        } else {
-            self.timer.tick(now)
-        }?;
-        if self.data.sound {
-            (self.audio)(Some(event.into()))
+    pub fn retry(&mut self) -> Result<()> {
+        if let Some(c) = &self.pending {
+            self.db.finish(&c.id, c.end, c.seconds, c.note.as_deref())?;
+            self.history = self.db.history()?;
+            self.pending = None;
         }
-        match event {
-            // Resume emits no Started event. A fresh Start after Reset replaces the old one.
-            Event::Started(_) => self.phase_start = Some(wall),
-            Event::Finished(phase) => {
-                let started = self
-                    .phase_start
-                    .take()
-                    .expect("phase started before completion");
-                let finished = wall.max(started);
-                self.submit(Write::Finished(Session::new(
-                    phase,
-                    started,
-                    finished,
-                    self.timer.minutes(phase),
-                    &self.draft,
-                )));
-            }
-        }
-        Some(event)
+        Ok(())
     }
+    pub fn quit(&mut self, wall: i64) -> Result<()> {
+        self.flush_drafts()?;
+        self.retry()?;
+        for m in [Mode::Pomodoro, Mode::Countdown] {
+            self.reset(m, wall)?;
+        }
+        Ok(())
+    }
+    pub fn report(&mut self, result: Result<()>) {
+        self.error = result.err().map(|e| format!("{e:#}"));
+    }
+    pub fn maintain(&mut self, now: Instant, wall: i64) {
+        if let Err(e) = self.tick(now, wall).and_then(|_| self.flush_drafts()) {
+            self.error = Some(format!("{e:#}"));
+        }
+    }
+}
+pub fn wall_now() -> i64 {
+    chrono::Utc::now().timestamp()
 }

@@ -1,238 +1,207 @@
 use pomosprig::{
-    app::Model,
+    app::{
+        Mode::{Countdown, Pomodoro},
+        Model,
+    },
     audio::Cue,
-    profile::Profile,
+    config::{DEFAULT, Settings},
     storage::Store,
     timer::{Phase, State},
 };
+use rusqlite::Connection;
 use std::{
     cell::RefCell,
+    fs,
     rc::Rc,
     time::{Duration, Instant},
 };
 
-fn flush(model: &mut Model) {
-    let timeout = Instant::now() + Duration::from_secs(3);
-    while model.busy() {
-        assert!(Instant::now() < timeout);
-        model.poll();
-        std::thread::sleep(Duration::from_millis(1));
-    }
-}
 #[test]
-fn focus_break_focus_with_failed_save() -> anyhow::Result<()> {
-    let tmp = tempfile::tempdir()?;
-    let path = tmp.path().join("history.db");
-    let cues = Rc::new(RefCell::new(Vec::new()));
+fn pause_intervals_remain_attached_to_their_sessions() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("history.db");
+    let db = Store::open(&path)?;
+    let check = Connection::open(&path)?;
+    let (settings, _) = Settings::open(dir.path().join("config.yaml"));
+    let cues = Rc::new(RefCell::new(vec![]));
     let sink = cues.clone();
-    let mut model = Model::new(Store::open(&path)?, move |cue| sink.borrow_mut().push(cue))?;
-    let control = rusqlite::Connection::open(&path)?;
-    control.execute_batch(
-        "CREATE TRIGGER fail BEFORE INSERT ON sessions BEGIN SELECT RAISE(ABORT,'disk full'); END;",
-    )?;
+    let mut m = Model::new(db, settings, move |cue| sink.borrow_mut().push(cue))?;
     let origin = Instant::now();
-    let wall = chrono::Utc::now();
-    let mut now = origin;
-    model.advance_at(now, true, wall + (now - origin));
-    model.save(Profile {
-        name: "Unavailable".into(),
-        ..Profile::default()
-    });
-    assert!(!model.busy());
-    now += Duration::from_secs(15);
-    model.advance_at(now, true, wall + (now - origin));
-    now += Duration::from_secs(100);
-    model.advance_at(now, true, wall + (now - origin));
-    now += Duration::from_secs(1485);
-    model.set_draft("chapter one");
-    model.advance_at(now, false, wall + (now - origin));
-    model.advance_at(now, false, wall + (now - origin));
-    flush(&mut model);
-    assert!(model.retry.is_some());
-    assert!(model.data.history.is_empty());
-    control.execute_batch("DROP TRIGGER fail;")?;
-    model.retry();
-    flush(&mut model);
-    let focus = &model.data.history[0].entries[0];
-    assert_eq!(focus.finished - focus.started.unwrap(), 1600);
-    assert_eq!(focus.seconds, 1500);
-    assert_eq!(model.timer.phase, Phase::Short);
-    assert_eq!(model.timer.state, State::Ready);
-    model.advance_at(now, true, wall + (now - origin));
-    now += Duration::from_secs(300);
-    model.advance_at(now, false, wall + (now - origin));
-    flush(&mut model);
-    let short: (i64, i64, Option<String>) = control.query_row(
-        "SELECT finished_utc-started_utc,seconds,note FROM sessions WHERE phase='short_break'",
-        [],
-        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-    )?;
-    assert_eq!(short, (300, 300, None));
+    let at = |s| origin + Duration::from_secs(s);
+    m.start(Pomodoro, at(0), 0)?;
+    assert!(m.start(Countdown, at(1), 1).is_err());
+    let focus = m.run_id(Pomodoro).unwrap().to_owned();
+    assert!(m.pause(Pomodoro, &focus, "   ", at(2), 2).is_err());
+    m.pause(Pomodoro, &focus, "  call  ", at(3), 3)?;
+    assert!(m.reload().is_err());
+    m.edit_time("00:45".into());
+    m.start(Countdown, at(4), 4)?;
+    assert!(m.start(Pomodoro, at(5), 5).is_err());
+    let timer = m.run_id(Countdown).unwrap().to_owned();
+    m.pause(Countdown, &timer, "door", at(6), 6)?;
+    assert!(m.reload().is_err());
+    m.start(Countdown, at(9), 9)?;
+    m.set_draft(Countdown, "Tea".into());
+    m.set_draft(Pomodoro, "Reading".into());
+    check.execute_batch("CREATE TRIGGER fail BEFORE UPDATE OF state ON sessions BEGIN SELECT RAISE(ABORT,'disk full'); END;")?;
+    assert!(m.tick(at(52), 52).is_err());
+    assert!(m.needs_retry());
+    check.execute_batch("DROP TRIGGER fail;")?;
+    m.retry()?;
+    m.retry()?;
+    assert_eq!(m.history[0].countdown, 45);
+    assert_eq!(m.history[0].focus, 0);
+    assert!(m.reload().is_err());
+    m.start(Pomodoro, at(53), 53)?;
+    m.pause(Pomodoro, &focus, "water", at(60), 60)?;
+    m.start(Pomodoro, at(64), 64)?;
+    m.tick(at(1554), 1554)?;
+    assert_eq!(m.timer.phase, Phase::Short);
+    assert_eq!(m.history[0].focus, 1500);
+    let pauses=check.prepare("SELECT paused_start_utc,paused_end_utc,reason FROM session_pauses WHERE session_id=? ORDER BY paused_start_utc")?.query_map([focus],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?,r.get::<_,String>(2)?)))?.collect::<Result<Vec<_>,_>>()?;
+    assert_eq!(pauses, [(3, 53, "call".into()), (60, 64, "water".into())]);
     assert_eq!(
         *cues.borrow(),
         [
             Some(Cue::Click),
+            Some(Cue::Click),
             Some(Cue::Chime),
-            Some(Cue::Drop),
-            Some(Cue::Bell)
+            Some(Cue::Chime)
         ]
     );
-    model.set_draft("");
-    model.toggle_sound();
-    flush(&mut model);
-    model.advance_at(now, true, wall + (now - origin));
-    now += Duration::from_secs(1500);
-    model.advance_at(now, false, wall + (now - origin));
-    flush(&mut model);
-    assert_eq!(cues.borrow().len(), 5);
-    assert_eq!(cues.borrow()[4], None);
-    let data = Store::open(&path)?.load()?;
-    assert!(!data.sound);
-    assert_eq!(data.history.iter().map(|day| day.total).sum::<i64>(), 3000);
+    m.quit(1555)?;
+    drop(m);
+    let store = Store::open(path)?;
+    assert_eq!(store.draft("focus")?, "Reading");
+    assert_eq!(store.draft("countdown")?, "Tea");
+    Ok(())
+}
+#[test]
+fn expire_during_form_and_abandon_paused_runs() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("test.db");
+    let db = Store::open(&path)?;
+    let check = Connection::open(&path)?;
+    let (settings, _) = Settings::open(dir.path().join("config.yaml"));
+    let mut m = Model::new(db, settings, |_| {})?;
+    let n = Instant::now();
+    m.edit_time("00:01".into());
+    m.start(Countdown, n, 1)?;
+    let id = m.run_id(Countdown).unwrap().to_owned();
+    m.pause(Countdown, &id, "late", n + Duration::from_secs(1), 2)?;
+    assert_eq!(m.state(Countdown), State::Ready);
     assert_eq!(
-        data.history
-            .iter()
-            .flat_map(|day| &day.entries)
-            .filter_map(|s| s.note.as_deref())
-            .collect::<Vec<_>>(),
-        ["chapter one"]
+        check.query_row("SELECT count(*) FROM session_pauses", [], |r| r
+            .get::<_, i64>(0))?,
+        0
     );
-    Ok(())
-}
-
-#[test]
-fn draft_survives_restart_and_history_keeps_its_own_copy() -> anyhow::Result<()> {
-    let tmp = tempfile::tempdir()?;
-    let path = tmp.path().join("history.db");
-    let open = || Model::new(Store::open(&path)?, |_| {});
-    let mut model = open()?;
-    model.set_draft("First");
-    model.set_draft("First draft");
-    model.set_draft("  Chapter 2 — sửa lỗi  ");
-    flush(&mut model);
-    drop(model);
-
-    let mut model = open()?;
-    assert_eq!(model.draft(), "  Chapter 2 — sửa lỗi  ");
-    assert!(model.data.history.is_empty());
-    let now = Instant::now();
-    model.advance(now, true);
-    model.advance(now + Duration::from_secs(1500), false);
-    flush(&mut model);
-    drop(model);
-
-    let mut model = open()?;
-    assert_eq!(model.draft(), "  Chapter 2 — sửa lỗi  ");
-    model.set_draft("");
-    flush(&mut model);
-    drop(model);
-
-    let model = open()?;
-    assert_eq!(model.draft(), "");
-    assert_eq!(
-        model.data.history[0].entries[0].note.as_deref(),
-        Some("Chapter 2 — sửa lỗi")
-    );
-    Ok(())
-}
-
-#[test]
-fn existing_database_migrates_and_failed_draft_can_retry() -> anyhow::Result<()> {
-    let tmp = tempfile::tempdir()?;
-    let path = tmp.path().join("old.db");
-    let db = rusqlite::Connection::open(&path)?;
-    db.execute_batch("CREATE TABLE preferences(id INTEGER PRIMARY KEY,active INTEGER,sound INTEGER);
-        INSERT INTO preferences VALUES(1,1,1);
-        CREATE TABLE sessions(id TEXT PRIMARY KEY,finished_utc INTEGER,day TEXT,seconds INTEGER,note TEXT);
-        PRAGMA user_version=1;")?;
-    db.execute_batch("INSERT INTO sessions VALUES('old',0,'2026-12-31',60,'older note');")?;
-    let mut model = Model::new(Store::open(&path)?, |_| {})?;
-    assert_eq!(model.draft(), "");
-    assert_eq!(model.data.history[0].entries[0].started, None);
-    assert_eq!(
-        model.data.history[0].entries[0].note.as_deref(),
-        Some("older note")
-    );
-    db.execute_batch("CREATE TRIGGER fail BEFORE UPDATE OF draft ON preferences BEGIN SELECT RAISE(ABORT,'disk full'); END;")?;
-    model.set_draft("keep this");
-    flush(&mut model);
-    assert!(model.draft_error.is_some());
-    assert_eq!(model.draft(), "keep this");
-    db.execute_batch("DROP TRIGGER fail;")?;
-    model.flush_draft();
-    flush(&mut model);
-    assert!(model.draft_error.is_none());
-    assert_eq!(Store::open(path)?.draft()?, "keep this");
-    Ok(())
-}
-
-#[test]
-fn long_break_timestamps_and_reset() -> anyhow::Result<()> {
-    let tmp = tempfile::tempdir()?;
-    let path = tmp.path().join("history.db");
-    let mut model = Model::new(Store::open(&path)?, |_| {})?;
-    model.save(Profile {
-        name: "Deep work".into(),
-        focus: 1,
-        breaks: 0,
-        long: 2,
-        ..Profile::default()
-    });
-    flush(&mut model);
-    let origin = Instant::now();
-    let wall = chrono::Utc::now();
-    let mut now = origin;
-    model.advance_at(now, true, wall + (now - origin));
-    now += Duration::from_secs(60);
-    model.advance_at(now, false, wall + (now - origin));
-    flush(&mut model);
-    assert_eq!(model.timer.phase, Phase::Long);
-    model.advance_at(now, true, wall + (now - origin));
-    now += Duration::from_secs(20);
-    model.timer.reset();
-    model.advance_at(now, true, wall + (now - origin));
-    now += Duration::from_secs(120);
-    model.advance_at(now, false, wall + (now - origin));
-    model.advance_at(now, false, wall + (now - origin));
-    flush(&mut model);
-    let db = rusqlite::Connection::open(path)?;
-    let count: i64 = db.query_row("SELECT count(*) FROM sessions", [], |r| r.get(0))?;
-    assert_eq!(count, 2);
-    let long: (i64, i64) = db.query_row(
-        "SELECT finished_utc-started_utc,seconds FROM sessions WHERE phase='long_break'",
-        [],
-        |r| Ok((r.get(0)?, r.get(1)?)),
-    )?;
-    assert_eq!(long, (120, 120));
-    assert_eq!(model.data.history[0].total, 60);
-    Ok(())
-}
-
-#[test]
-fn version_two_preserves_draft_and_history_without_day() -> anyhow::Result<()> {
-    let tmp = tempfile::tempdir()?;
-    let path = tmp.path().join("old.db");
-    let db = rusqlite::Connection::open(&path)?;
-    db.execute_batch("CREATE TABLE preferences(id INTEGER PRIMARY KEY,active INTEGER,sound INTEGER,draft TEXT);
-        INSERT INTO preferences VALUES(1,1,0,'keep');
-        CREATE TABLE sessions(id TEXT PRIMARY KEY,finished_utc INTEGER,day TEXT,seconds INTEGER,note TEXT);
-        CREATE INDEX by_day ON sessions(day DESC,finished_utc DESC);
-        INSERT INTO sessions VALUES('old',1800000000,'2027-01-15',60,'original');
-        PRAGMA user_version=2;")?;
-    for _ in 0..2 {
-        let store = Store::open(&path)?;
-        assert_eq!(store.draft()?, "keep");
-        let data = store.load()?;
-        assert!(!data.sound);
-        assert_eq!(data.history[0].entries.len(), 1);
-        assert_eq!(data.history[0].entries[0].finished, 1800000000);
-        assert_eq!(data.history[0].entries[0].started, None);
+    for (i, mode) in [Countdown, Pomodoro, Countdown].into_iter().enumerate() {
+        m.start(mode, n, 4)?;
+        let id = m.run_id(mode).unwrap().to_owned();
+        m.pause(mode, &id, "call", n, 5)?;
+        match i {
+            0 => m.reset(mode, 6)?,
+            1 => m.quit(7)?,
+            _ => {}
+        }
     }
-    let days: i64 = db.query_row(
-        "SELECT count(*) FROM pragma_table_info('sessions') WHERE name='day'",
-        [],
-        |r| r.get(0),
+    drop(m);
+    let reopened = Store::open(path)?;
+    assert_eq!(reopened.history()?[0].entries.len(), 1);
+    assert_eq!(
+        check.query_row(
+            "SELECT count(*) FROM sessions WHERE state='abandoned'",
+            [],
+            |r| r.get::<_, i64>(0)
+        )?,
+        3
+    );
+    assert_eq!(
+        check.query_row(
+            "SELECT count(*) FROM session_pauses WHERE paused_end_utc IS NULL",
+            [],
+            |r| r.get::<_, i64>(0)
+        )?,
+        1
+    );
+    Ok(())
+}
+#[test]
+fn reload_preserves_drafts_cycles_and_manual_time() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("config.yaml");
+    let (settings, _) = Settings::open(path.clone());
+    let mut m = Model::new(Store::open(":memory:")?, settings, |_| {})?;
+    let n = Instant::now();
+    m.set_draft(Pomodoro, "keep".into());
+    m.edit_time("01:23".into());
+    m.start(Pomodoro, n, 0)?;
+    m.tick(n + Duration::from_secs(1500), 1500)?;
+    fs::write(
+        &path,
+        DEFAULT.replace(
+            "active_pomodoro_preset: Default",
+            "active_pomodoro_preset: Deep work",
+        ),
     )?;
-    assert_eq!(days, 0);
+    m.reload()?;
+    assert_eq!(m.timer.profile.name, "Default");
+    assert_eq!(m.countdown.input, "01:23");
+    m.start(Pomodoro, n, 2000)?;
+    m.tick(n + Duration::from_secs(300), 2300)?;
+    assert_eq!(m.timer.profile.name, "Deep work");
+    assert_eq!(m.draft(Pomodoro), "keep");
+    fs::write(&path, "broken: [")?;
+    assert!(m.reload().is_err());
+    assert_eq!(m.settings.config.active().name, "Deep work");
+    Ok(())
+}
+#[test]
+fn failed_pause_and_resume_keep_previous_state() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("test.db");
+    let db = Store::open(&path)?;
+    let control = Connection::open(&path)?;
+    let (settings, _) = Settings::open(dir.path().join("config.yaml"));
+    let mut m = Model::new(db, settings, |_| {})?;
+    let now = Instant::now();
+    m.start(Pomodoro, now, 0)?;
+    let id = m.run_id(Pomodoro).unwrap().to_owned();
+    control.execute_batch("BEGIN IMMEDIATE")?;
+    assert!(m.pause(Pomodoro, &id, "call", now, 1).is_err());
+    assert!(matches!(m.state(Pomodoro), State::Running(_)));
+    control.execute_batch("ROLLBACK")?;
+    m.pause(Pomodoro, &id, "call", now, 2)?;
+    control.execute_batch("BEGIN IMMEDIATE")?;
+    assert!(m.start(Pomodoro, now, 3).is_err());
+    assert_eq!(m.state(Pomodoro), State::Paused);
+    control.execute_batch("ROLLBACK")?;
+    m.start(Pomodoro, now, 4)?;
+    assert_eq!(
+        control.query_row("SELECT count(*) FROM session_pauses", [], |r| r
+            .get::<_, i64>(0))?,
+        1
+    );
+    Ok(())
+}
+#[test]
+fn muted_countdown_and_reset() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let (settings, _) = Settings::open(dir.path().join("config.yaml"));
+    let cues = Rc::new(RefCell::new(vec![]));
+    let sink = cues.clone();
+    let mut m = Model::new(Store::open(":memory:")?, settings, move |c| {
+        sink.borrow_mut().push(c)
+    })?;
+    let n = Instant::now();
+    m.start(Countdown, n, 1)?;
+    m.reset(Countdown, 2)?;
+    assert!(m.history.is_empty());
+    m.sound()?;
+    m.edit_time("0:01".into());
+    m.start(Countdown, n, 3)?;
+    m.tick(n + Duration::from_secs(1), 4)?;
+    assert_eq!(*cues.borrow(), [Some(Cue::Click), None]);
+    assert_eq!(m.history[0].countdown, 1);
     Ok(())
 }

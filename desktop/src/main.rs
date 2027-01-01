@@ -44,11 +44,12 @@ impl Session {
     }
 
     fn can_exit(&self) -> bool {
-        let model = self.model.borrow();
-        if !self.quitting.get() || model.busy() {
+        if !self.quitting.get() {
             return false;
         }
-        if model.retry.is_some() || model.draft_error.is_some() {
+        let mut model = self.model.borrow_mut();
+        if let Err(e) = model.quit(pomosprig::app::wall_now()) {
+            model.error = Some(format!("Could not quit: {e:#}"));
             self.quitting.set(false);
             return false;
         }
@@ -56,9 +57,9 @@ impl Session {
     }
 
     fn tick_hidden(&self, now: Instant) {
-        let mut model = self.model.borrow_mut();
-        model.poll();
-        model.advance(now, false);
+        self.model
+            .borrow_mut()
+            .maintain(now, pomosprig::app::wall_now());
     }
 
     // Return the requested focus policy for a new window, or None on tray Quit.
@@ -94,7 +95,7 @@ fn show(session: Rc<Session>, focus: bool) {
         .run(move |cx: &mut App| {
             gpui_component::init(cx);
             let view = cx.new(|_| View::new(session.clone()));
-            let bounds = Bounds::centered(None, size(px(320.), px(240.)), cx);
+            let bounds = Bounds::centered(None, size(px(368.), px(340.)), cx);
             let options = WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 focus,
@@ -166,12 +167,22 @@ mod tests {
     };
     use std::sync::mpsc::{Sender, channel};
 
+    use pomosprig::{
+        app::{Mode::Pomodoro, wall_now},
+        config::Settings,
+    };
     fn setup() -> (Session, Sender<Action>) {
         let (tx, rx) = channel();
-        let model = Model::new(Store::open(":memory:").unwrap(), |_| {}).unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        let (settings, warning) = Settings::open(tmp.path().join("config.yaml"));
+        assert!(warning.is_none());
+        let model = Model::new(Store::open(":memory:").unwrap(), settings, |_| {}).unwrap();
         let session = Session::new(model, rx);
         session.handle(Action::Available(true));
-        session.model.borrow_mut().set_draft("Draft");
+        session
+            .model
+            .borrow_mut()
+            .set_draft(Pomodoro, "Draft".into());
         (session, tx)
     }
 
@@ -179,32 +190,48 @@ mod tests {
     fn tray_show_restores_paused_timer_and_note() {
         let (session, tx) = setup();
         let now = Instant::now();
-        session.model.borrow_mut().advance(now, true);
         session
             .model
             .borrow_mut()
-            .advance(now + Duration::from_secs(15), true);
+            .start(Pomodoro, now, wall_now())
+            .unwrap();
+        let id = session.model.borrow().run_id(Pomodoro).unwrap().to_owned();
+        session
+            .model
+            .borrow_mut()
+            .pause(
+                Pomodoro,
+                &id,
+                "Call",
+                now + Duration::from_secs(15),
+                wall_now(),
+            )
+            .unwrap();
         session.tick_hidden(now + Duration::from_secs(2000));
         tx.send(Action::Show).unwrap();
         assert_eq!(session.wait_in_tray(), Some(true));
         let model = session.model.borrow();
         assert_eq!(model.timer.state, State::Paused);
         assert_eq!(model.timer.left(now).as_secs(), 1485);
-        assert_eq!(model.draft(), "Draft");
+        assert_eq!(model.draft(Pomodoro), "Draft");
     }
 
     #[test]
     fn hidden_completion_saves_before_tray_quit() {
         let (session, tx) = setup();
         let now = Instant::now();
-        session.model.borrow_mut().advance(now, true);
+        session
+            .model
+            .borrow_mut()
+            .start(Pomodoro, now, wall_now())
+            .unwrap();
         session.tick_hidden(now + Duration::from_secs(1500));
-        assert_eq!(session.model.borrow().draft(), "Draft");
+        assert_eq!(session.model.borrow().draft(Pomodoro), "Draft");
         tx.send(Action::Quit).unwrap();
         assert_eq!(session.wait_in_tray(), None);
         let model = session.model.borrow();
         assert_eq!(model.timer.phase, Phase::Short);
-        let entries = &model.data.history[0].entries;
+        let entries = &model.history[0].entries;
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0].note.as_deref(), Some("Draft"));
     }

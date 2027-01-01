@@ -22,19 +22,21 @@ The [core](Cargo.toml) and [desktop](desktop/Cargo.toml) have separate manifests
 | `just build` | Build `desktop/target/release/pomosprig` after setup |
 | `just appimage` | Build a Linux x86-64 AppImage in `target/` |
 
-**Verification status** The Linux release build passed the automated checks with Rust 1.100.1. AppImage extraction and contents were verified. Window behavior and audio playback still need verification in a graphical session.
+**Verification status** The Linux release build passed the automated checks with Rust 1.100.1. AppImage extraction and contents were verified. A graphical desktop check exercised countdown start, pause, resume, and completion. Automated tests cover tray lifecycle and sound cue selection. Audible output depends on the host audio server.
 
-## Using the timer
+## Using the timers
 
-- Start each phase manually. Pause keeps your remaining time. Reset restores the current phase duration and keeps the draft note.
-- Open Profiles before starting focus to create or switch rhythms. The short break count controls how many short breaks precede a long one.
-- Type in the Session note box during focus. PomoSprig automatically saves the textbox contents in SQLite and restores them after a restart, even if you quit before finishing a session. Each completed focus session keeps its own copy. Edit or clear the box to change the note for future sessions. History groups completed sessions by local completion date. Select a day to see durations and notes.
-- Close to the system tray on desktops with a StatusNotifier watcher. Choose Show PomoSprig to return. Only the tray menu offers Quit. Without tray support, the close button minimizes the window instead.
-- The speaker button controls four synthesized cues. Missing audio output leaves the timer usable.
+- On **Pomodoro**, select a rhythm before starting focus. Start each focus session and break manually. The short break count sets how many short breaks precede a long one.
+- On **Timer**, click a preset or enter minutes and two seconds digits, such as `03:30`, then click Start. Reset restores the last valid initial duration. A fresh start plays a click and completion plays a chime when sound is enabled.
+- One timer can run at a time. Pause opens a reason form. The clock keeps counting until you confirm a nonblank reason. You can then run the other timer or resume the paused one.
+- Each timer keeps its own autosaved note draft. Completed focus sessions and countdowns keep a copy in **History**, grouped by local completion date with separate daily totals.
+- Closing the window keeps timing in the tray. Choose **Show PomoSprig** to return or **Quit** to exit. Without a tray watcher the close button minimizes the window.
 
-The database lives in `$XDG_DATA_HOME/pomosprig/history.sqlite3`, defaulting to `~/.local/share/pomosprig/history.sqlite3`. Notes are stored as plain text.
+### Settings and data
 
-Each completed phase gets a row in `sessions`. The `phase` column distinguishes `focus`, `short_break`, and `long_break`. The `started_utc` and `finished_utc` fields use Unix timestamps in seconds. Pauses count toward the time between these timestamps but are excluded from the active duration in `seconds`. History groups focus time by the finish date in the current local time zone. Older records retain their finish times and have a null start time.
+On first launch PomoSprig installs [the default YAML configuration](src/default.yaml) at `$XDG_CONFIG_HOME/pomosprig/config.yaml`, or `~/.config/pomosprig/config.yaml` when the variable is empty, relative, or unset. Edit `pomodoro_presets` and `timer_presets` in file order. Use the reload arrow beside the speaker icon when both timers are ready. A running or paused session disables reload. The active Pomodoro preset and speaker setting persist in the same file. Invalid edits show a diagnostic and preserve the last loaded settings.
+
+Sessions, pause intervals and draft notes live in `$XDG_DATA_HOME/pomosprig/history.sqlite3`, normally `~/.local/share/pomosprig/history.sqlite3`. Notes and pause reasons are plain text. Each pause records its reason and UTC boundaries. Reset and Quit abandon unfinished sessions. After an interrupted exit, an unknown pause end stays empty. History shows completed sessions and excludes paused time from duration totals.
 
 ## AppImage
 
@@ -42,10 +44,10 @@ Run `just appimage` on x86-64 Linux. Packaging uses `linuxdeploy` from your PATH
 
 The [Linux workflow](.github/workflows/appimage.yml) checks and builds the desktop on pushes and pull requests. Version tags starting with `v` and manual runs also package the app. Download and extract the workflow artifact, make the AppImage executable with `chmod +x PomoSprig-*.AppImage`, then launch it. Audio uses the host's `paplay`.
 
-See the [project brief](PROJECT.md), [acceptance criteria](docs/plans/01-features.md), [implementation plan](docs/plans/02-implementation.md), and [audio plan](docs/plans/03-audio.md).
+See the [project brief](PROJECT.md), [acceptance criteria](docs/plans/01-features.md), [implementation plan](docs/plans/02-implementation.md), [audio plan](docs/plans/03-audio.md), and [configuration and countdown plan](docs/plans/04-config-and-countdown.md).
 
 ## Asset credits
 
-- [Tabler Icons](https://tabler.io/icons) by Paweł Kuna, © 2020–2026, provided under the [MIT license](desktop/assets/icons/LICENSE). The app embeds the outline SVGs for [Play](https://tabler.io/icons/icon/player-play), [Pause](https://tabler.io/icons/icon/player-pause), [Reset](https://tabler.io/icons/icon/rotate-clockwise), [Timer](https://tabler.io/icons/icon/clock), [Profiles](https://tabler.io/icons/icon/user), [History](https://tabler.io/icons/icon/history), [Sound on](https://tabler.io/icons/icon/volume), and [Sound off](https://tabler.io/icons/icon/volume-off).
+- [Tabler Icons](https://tabler.io/icons) by Paweł Kuna, © 2020–2026, provided under the [MIT license](desktop/assets/icons/LICENSE). The app embeds the outline SVGs for [Play](https://tabler.io/icons/icon/player-play), [Pause](https://tabler.io/icons/icon/player-pause), [Reset](https://tabler.io/icons/icon/rotate-clockwise), [Timer](https://tabler.io/icons/icon/clock), [History](https://tabler.io/icons/icon/history), [Sound on](https://tabler.io/icons/icon/volume), and [Sound off](https://tabler.io/icons/icon/volume-off).
 - The system tray uses the host desktop’s `alarm-symbolic` icon. Its appearance and license depend on the installed icon theme.
-- PomoSprig’s [application icon](packaging/linux/pomosprig.svg) and [synthesized timer cues](src/audio.rs) were created for this project. The audio uses no third-party recordings.
+- PomoSprig’s [Pomodoro tab icon](desktop/assets/icons/tomato.svg), [application icon](packaging/linux/pomosprig.svg) and [synthesized timer cues](src/audio.rs) were created for this project. The audio uses no third-party recordings.

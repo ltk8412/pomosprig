@@ -39,7 +39,7 @@ impl Timer {
     pub fn editable(&self) -> bool {
         self.phase == Phase::Focus && self.state == State::Ready
     }
-    pub fn minutes(&self, phase: Phase) -> u32 {
+    pub fn duration(&self, phase: Phase) -> Duration {
         match phase {
             Phase::Focus => self.profile.focus,
             Phase::Short => self.profile.short,
@@ -48,7 +48,7 @@ impl Timer {
     }
     pub fn reset(&mut self) {
         self.state = State::Ready;
-        self.remaining = Duration::from_secs(u64::from(self.minutes(self.phase)) * 60);
+        self.remaining = self.duration(self.phase);
     }
     pub fn left(&self, now: Instant) -> Duration {
         match self.state {
