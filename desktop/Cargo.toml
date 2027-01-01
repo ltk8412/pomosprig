@@ -1,0 +1,17 @@
+[package]
+name = "pomosprig-desktop"
+version = "0.0.1"
+edition = "2024"
+
+[[bin]]
+name = "pomosprig"
+path = "src/main.rs"
+
+[dependencies]
+pomosprig = { path = ".." }
+gpui = "=0.2.2"
+gpui-component = "=0.5.1"
+
+# zed-async-tar requires xattr 0.2. Linux libc no longer exports ENOATTR.
+[patch.crates-io]
+xattr = { path = "vendor/xattr" }
