@@ -1,6 +1,6 @@
 # PomoSprig design
 
-How PomoSprig behaves and why, as implemented. This replaces the numbered plans that guided the first release; they remain in git history under `docs/plans/`. The [README](../README.md) covers setup, usage and the theme key table. Update this file when behavior changes.
+How PomoSprig behaves and why, as implemented. This replaces the numbered plans that guided the first release; they remain in git history under `docs/plans/`. The [README](../README.md) covers installation, usage and the theme key table, and the [development guide](development.md) covers building and packaging. Update this file when behavior changes.
 
 ## Timers
 
@@ -88,7 +88,7 @@ Reload is available only when all timers are ready; the model enforces this too.
 
 ## Theme
 
-`black` is the only base theme. The `theme` section and each color in it are optional, and omitted colors use the built-in value. Colors are quoted six-digit RGB strings. Unknown bases and keys are errors. See the [key table](../README.md#ui-colors).
+`black` is the only base theme. The `theme` section and each color in it are optional, and omitted colors use the built-in value. Colors are quoted six-digit RGB strings. Unknown bases and keys are errors. See the [key table](../README.md#colors).
 
 - `src/theme.rs` holds plain RGB values. `desktop/src/theme.rs` maps them to gpui-component. The palette is applied at startup, on reload, and whenever the window is reopened.
 - Selected tabs, presets and the expanded history day use the primary fill.

@@ -1,6 +1,6 @@
 # PomoSprig
 
-[PROJECT.md](PROJECT.md) defines the scope of this Rust and GPUI Pomodoro timer. See the [design](docs/design.md) for current behavior and the reasons behind it, and the [README](README.md) for user-facing behavior and the theme key table.
+[PROJECT.md](PROJECT.md) defines the scope of this Rust and GPUI Pomodoro timer. See the [design](docs/design.md) for current behavior and the reasons behind it, and the [README](README.md) for user-facing behavior and the theme key table. The README is for users only. Put build, test and packaging details in the [development guide](docs/development.md).
 
 - Launch in a narrow window at 80% of the screen height. Keep the timer running when closed to the tray and offer Quit only in the tray menu.
 - Alternate focus sessions with short and long breaks. Start with standard Pomodoro defaults.
