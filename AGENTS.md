@@ -1,6 +1,6 @@
 # PomoSprig
 
-[PROJECT.md](PROJECT.md) defines the scope of this Rust and GPUI Pomodoro timer. See the [design](docs/design.md) for current behavior and the reasons behind it.
+[PROJECT.md](PROJECT.md) defines the scope of this Rust and GPUI Pomodoro timer. See the [design](docs/design.md) for current behavior and the reasons behind it, and the [README](README.md) for user-facing behavior and the theme key table.
 
 - Launch in a compact window. Keep the timer running when closed to the tray and offer Quit only in the tray menu.
 - Alternate focus sessions with short and long breaks. Start with standard Pomodoro defaults.
@@ -11,43 +11,51 @@
 
 ## Working agreements
 
-Before implementing a feature, confirm requirements and acceptance criteria, inspect the relevant code with CocoIndex, and get approval for the plan. Refresh the index at session start and after significant changes. Delegate only with user authorization.
+Before implementing a feature, confirm requirements and acceptance criteria, inspect the relevant code with CocoIndex, and get approval for the plan. Refresh the index with `ccc index` at session start and after significant changes, and search it with `ccc search <query>`. Delegate only with user authorization.
 
 ## Layout
 
 Create modules as needed. Keep application startup in `desktop/src/main.rs` and expose shared logic through `src/lib.rs`.
 
-| Path | Responsibility |
-| --- | --- |
-| `justfile` | Shared development, verification, and packaging commands |
-| `src/app.rs` | Shared model: both timers, settings, drafts, and saving sessions |
-| `src/config.rs` | YAML settings: loading, validation, and saving |
-| `src/default.yaml` | Default configuration installed on first launch |
-| `src/theme.rs` | Theme colors and their defaults, independent of GPUI |
-| `src/audio.rs` | Optional [timer sounds](docs/design.md#sound) and playback |
-| `src/tray.rs` | Linux system tray integration |
-| `src/timer.rs` | Focus and break transitions, elapsed time, and cycle counts |
-| `src/countdown.rs` | One-shot countdown timer |
-| `src/profile.rs` | Pomodoro preset type and minute conversion |
-| `src/storage.rs` | SQLite access and daily totals |
-| `desktop/src/main.rs` | Startup, window lifetime, and the tray loop |
-| `desktop/src/ui.rs` | GPUI timer controls, session notes, pause form, and history views |
-| `desktop/src/theme.rs` | Maps theme colors to gpui-component |
-| `desktop/src/icons.rs` | Embedded SVG icons |
-| `desktop/vendor/` | Patched dependencies, each explained in its `PATCH.md` |
-| `packaging/linux/` | AppImage script, desktop entry, and application icon |
-| `migrations/` | Versioned SQLite schema changes |
-| `tests/` | Integration tests |
-| `.github/workflows/` | Linux AppImage build |
+## Two packages, no workspace
+
+The root crate `pomosprig` is the UI-free core. `desktop/` is a separate package (binary `pomosprig`) that depends on it by path, with its own `Cargo.lock` and `target/`. A bare `cargo` command at the root covers only the core. Dependency changes to the core usually require updating both lockfiles, because every recipe uses `--locked`.
+
+`desktop/vendor/` contains patched copies of `gpui-component` and `xattr`, wired through `[patch.crates-io]`. Each `PATCH.md` explains the local change. Keep GPUI types out of the core: `src/theme.rs` has plain RGB colors and `desktop/src/theme.rs` maps them onto gpui-component's theme.
+
+## Architecture
+
+**`Model` (`src/app.rs`) is the hub.** It owns settings, both timers, the SQLite store, note drafts, and an audio callback. The UI and tray code call its methods and read its state. Per-mode data is stored in two-element arrays indexed by `Mode as usize`.
+
+- Time is always passed in as `now: Instant` (elapsed time) and `wall: i64` (UTC seconds for storage). Tests drive whole cycles this way, using `Model::new` with a temporary store, a temporary config, and a closure that records cues. `Model::open` is the production constructor with XDG paths and a single-instance lock.
+- Only one timer may run, but the other can be paused. Config reload requires both to be `Ready`.
+- `start`, `pause`, and `reset` write to the database before changing in-memory state, so a storage failure leaves the timer unchanged.
+- Completion works the other way round: the timer advances first and the result is held in `pending` until `retry` saves it. New starts are refused while a save is pending. Once a Pomodoro phase is saved, `tick` starts the next one without a start cue.
+- Profile changes apply only while the timer is `editable()`. `apply_profile` is called again after resets and phase changes to pick up deferred ones.
+
+**The process outlives the window.** GPUI 0.2 ends its Linux event loop when the last window closes, so `main` in `desktop/src/main.rs` alternates between `show` (a new GPUI `Application` and `View`) and `wait_in_tray` (a blocking loop that keeps ticking the model). Anything that must survive closing to the tray belongs in `Session` or `Model`, not in `View`. Both loops tick every 100 ms through `Model::maintain`, which also flushes dirty drafts. Without a tray watcher, closing minimizes the window instead.
+
+**`Session.model` is a `RefCell`.** In `ui.rs`, drop the borrow before updating an input entity whose change subscription borrows the model again (see `View::reload`).
+
+**Config writes preserve the user's YAML.** `Settings::save` replaces only the source span of one top-level scalar, checks that the result parses to the expected config, and refuses to write if the file changed on disk. Do not serialize the whole config. An invalid file at startup yields temporary defaults that are never written back.
+
+**Storage.** `Store::open` runs migrations based on `PRAGMA user_version` and rejects newer versions. It also marks leftover `in_progress` sessions as abandoned. A new migration needs a file in `migrations/` plus an update to the version checks there.
 
 ## Rust conventions
 
-- Use rustfmt, `snake_case` for functions and modules, `UpperCamelCase` for types, and `SCREAMING_SNAKE_CASE` for constants.
 - Convert profile minutes to `Duration` at the settings boundary. Keep timer transitions independent of UI callbacks and database access.
 - Pass elapsed time into timer logic so tests can advance a cycle without sleeping.
 - Return `Result` for fallible operations and surface actionable errors in the UI.
 - Place unit tests beside the code. Cover the transition to a long break, config edits that preserve the file, and daily totals across midnight. Use isolated test databases.
 
-## Verification
+## Commands and verification
 
-Use `just` to list recipes and `just check` for formatting, linting, and tests. Run `just core-check` when desktop dependencies are unavailable. Keep local and CI commands in the same `justfile`. Use shared runner results when available and run uncovered checks locally.
+`just setup` fetches both lockfiles, `just run` launches the app, and `just fmt` formats. `just check` runs formatting, linting, and tests, as CI does. Run `just core-check` when desktop dependencies are unavailable. Keep local and CI commands in the same `justfile`. Use shared runner results when available and run uncovered checks locally.
+
+Single tests have no recipe:
+
+```sh
+cargo test --locked --test cycle pause_intervals                        # integration test in tests/cycle.rs
+cargo test --locked --lib timer::tests::cycles                          # core unit test
+cargo test --manifest-path desktop/Cargo.toml --locked losing_tray      # desktop/tray test
+```
