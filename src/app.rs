@@ -1,6 +1,6 @@
 use crate::{
-    audio::{Audio, Cue},
-    config::{self, Settings},
+    audio::Cue,
+    config::{self, Dirs, Settings},
     countdown::Countdown,
     stopwatch::Stopwatch,
     storage::{Day, Entry, Store},
@@ -77,20 +77,14 @@ pub struct Model {
     _lock: Option<File>,
 }
 impl Model {
-    pub fn open() -> Result<Self> {
-        let base = config::app_dir("XDG_DATA_HOME", ".local/share")?;
-        std::fs::create_dir_all(&base)?;
-        let lock = File::create(base.join("session.lock"))?;
+    pub fn open(dirs: &Dirs, audio: impl Fn(Option<Cue>) + 'static) -> Result<Self> {
+        std::fs::create_dir_all(&dirs.data)?;
+        let lock = File::create(dirs.data.join("session.lock"))?;
         lock.try_lock()
             .context("Another PomoSprig instance is using this database")?;
-        let (settings, warning) =
-            Settings::open(config::app_dir("XDG_CONFIG_HOME", ".config")?.join("config.yaml"));
-        let audio = Audio::default();
-        let mut model = Self::new(
-            Store::open(base.join("history.sqlite3"))?,
-            settings,
-            move |cue| audio.set(cue),
-        )?;
+        let (settings, warning) = Settings::open(dirs.config.join("config.yaml"));
+        let store = Store::open(dirs.data.join("history.sqlite3"))?;
+        let mut model = Self::new(store, settings, audio)?;
         model._lock = Some(lock);
         model.config_warning = warning;
         Ok(model)

@@ -1,11 +1,9 @@
-//! Short synthesized interface sounds. Playback never waits on the UI thread.
+//! Short synthesized interface sounds. The platform plays them.
 use crate::timer::{Event, Phase};
-use std::{
-    io::Write,
-    process::{Child, Command, Stdio},
-    sync::mpsc::{Sender, channel},
-    time::Duration,
-};
+
+/// Samples per second. Cues are mono, 16-bit and little-endian.
+pub const SAMPLE_RATE: u32 = 48_000;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Cue {
     Click,
@@ -42,62 +40,6 @@ impl Cue {
                 ((signal * envelope * gain * 32767.) as i16).to_le_bytes()
             })
             .collect()
-    }
-}
-fn play(cue: Cue) -> std::io::Result<Child> {
-    let mut player = Command::new("paplay")
-        .args(["--raw", "--format=s16le", "--rate=48000", "--channels=1"])
-        .stdin(Stdio::piped())
-        .spawn()?;
-    if let Err(e) = player.stdin.take().unwrap().write_all(&cue.samples()) {
-        let _ = player.kill();
-        let _ = player.wait();
-        return Err(e);
-    }
-    Ok(player)
-}
-pub struct Audio(Sender<Option<Cue>>);
-fn stop(child: &mut Option<Child>) {
-    if let Some(mut c) = child.take() {
-        let _ = c.kill();
-        let _ = c.wait();
-    }
-}
-impl Default for Audio {
-    fn default() -> Self {
-        let (tx, rx) = channel::<Option<Cue>>();
-        std::thread::spawn(move || {
-            let mut child = None;
-            loop {
-                match rx.recv_timeout(Duration::from_millis(200)) {
-                    Ok(cue) => {
-                        stop(&mut child);
-                        child = cue.and_then(|c| {
-                            play(c)
-                                .map_err(|e| eprintln!("Timer audio unavailable: {e}"))
-                                .ok()
-                        });
-                    }
-                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
-                        if let Some(c) = child.as_mut()
-                            && matches!(c.try_wait(), Ok(Some(_)))
-                        {
-                            child = None;
-                        }
-                    }
-                    Err(_) => {
-                        stop(&mut child);
-                        break;
-                    }
-                }
-            }
-        });
-        Self(tx)
-    }
-}
-impl Audio {
-    pub fn set(&self, cue: Option<Cue>) {
-        let _ = self.0.send(cue);
     }
 }
 #[cfg(test)]

@@ -59,12 +59,24 @@ Completed focus sessions, countdowns and stopwatch runs are grouped by the local
 - GPUI on Wayland knows the screens only after the event loop starts, and the exact scale only once a window is visible. The window opens at an estimated height. If the screen turns out to need another one, it is reopened at the right height, which is kept for the next time.
 - Closing the window hides it to the tray, and timing continues. Show PomoSprig, or activating the tray icon, opens it again. Only the tray menu offers Quit.
 - Without a tray, closing minimizes the window. If the tray disappears while the window is hidden, the window returns without requesting focus.
-- GPUI 0.2 ends its Linux event loop when the last window closes. `desktop/src/main.rs` therefore alternates between a GPUI application and a blocking tray loop. `Session` and `Model` outlive both. Each loop ticks every 100 ms.
+- GPUI 0.2 ends its event loop when the last window closes. `desktop/src/main.rs` therefore alternates between a GPUI application and a blocking tray loop. `Session` and `Model` outlive both. Each loop ticks every 100 ms.
 - Quit saves drafts, retries a pending completion, and stops every timer, recording when their sessions ended. A running stopwatch is saved as completed. If any of that fails, the app stays open and shows the error.
 
 ## Debug and release builds
 
-A debug build, such as `just run`, never touches real data. It keeps `config.yaml`, `history.sqlite3` and the lock file in the gitignored `.dev/` folder of the repository and ignores the XDG variables. Its window, tray item and application ID are named PomoSprig Dev. It can run beside a release build, and each has its own timers. `src/config.rs` makes the choice at compile time from `debug_assertions`. The paths in the following sections apply to release builds.
+A debug build, such as `just run`, never touches real data. It keeps `config.yaml`, `history.sqlite3` and the lock file in the gitignored `.dev/` folder of the repository and ignores the XDG variables. Its window, tray item and application ID are named PomoSprig Dev. It can run beside a release build, and each has its own timers. The choice is made at compile time from `debug_assertions`, in `src/config.rs` for the names and `desktop/src/platform/mod.rs` for the folders. The paths in the following sections apply to Linux release builds. On Windows, the config is in `%APPDATA%\PomoSprig` and the database and lock file are in `%LOCALAPPDATA%\PomoSprig`.
+
+## Platforms
+
+The core has no OS-specific code. `desktop/src/platform/` has one backend per system, chosen at compile time. Plain functions are enough because a build never has more than one.
+
+| | Linux | Windows | Other |
+| --- | --- | --- | --- |
+| Folders | XDG | AppData | Error in release builds |
+| Sound | `paplay` | `PlaySound` | None |
+| Tray | `ksni` over D-Bus | `tray-icon`, on a thread with its own message loop | None |
+
+An Android app would need its own UI package on the core, because GPUI 0.2 has no Android backend. Its folders and sound would be passed to `Model::open`.
 
 ## Configuration
 
@@ -113,7 +125,7 @@ Sessions, pauses and drafts are in `history.sqlite3` under `$XDG_DATA_HOME/pomos
 
 ## Sound
 
-`src/audio.rs` synthesizes four cues and streams them to the host's `paplay` from a background thread.
+`src/audio.rs` synthesizes four cues. The platform backend plays them from a background thread.
 
 | Event | Cue | Duration |
 | --- | --- | --- |
@@ -128,7 +140,7 @@ Cues also play while the window is hidden. Automatic starts play only the cue fo
 
 The UI-free core and the `desktop/` package have separate manifests and lockfiles, so the core can be tested without desktop dependencies. Local work and CI share the `justfile`.
 
-The [Linux workflow](../.github/workflows/appimage.yml) runs the checks on pushes to `main`, pull requests, and manual runs. Only version tags also build the release, package an x86-64 AppImage and publish it in a GitHub release.
+The [workflow](../.github/workflows/appimage.yml) runs the checks on Linux and Windows for pushes to `main`, pull requests, and manual runs. Version tags also package an x86-64 AppImage and a portable Windows exe and publish both in a GitHub release. There is no installer. The exe links the C runtime statically, so it needs no other files.
 
 ## Verification
 
@@ -137,12 +149,13 @@ The [Linux workflow](../.github/workflows/appimage.yml) runs the checks on pushe
 | Location | Coverage |
 | --- | --- |
 | `src/timer.rs` | Cycles with zero, one and three short breaks, late ticks, pause and reset |
-| `src/config.rs` | Debug and release paths, validation, preserved edits, symlinks, inaccessible files, theme values and contrast |
+| `src/config.rs` | Validation, preserved edits, symlinks, inaccessible files, theme values and contrast |
 | `src/richtext.rs` | Markdown round trips, literal and older text, style changes, edits |
 | `src/audio.rs` | Cue selection and generated samples |
 | `tests/cycle.rs` | One running timer, pauses, breaks, reload rules, failed writes and retries, sound cues, stopwatch saves |
 | `tests/history.rs` | Daily totals across local midnight |
 | `desktop/src/note.rs` | Formatting shortcuts, saved and restored styles |
+| `desktop/src/platform/` | Debug and release paths, tray icon pixels, WAV header |
 | `desktop/src/main.rs` | Hidden completion, restoring from the tray, tray loss |
 
 Check these by hand before a release:
@@ -150,4 +163,4 @@ Check these by hand before a release:
 - Hover, disabled and keyboard focus states on every tab, including with custom colors.
 - Hide, restore and Quit, both with and without a tray.
 - All four cues, including while hidden and muted.
-- The downloaded AppImage: it opens, and history and settings survive a relaunch.
+- The downloaded AppImage and exe: each opens, and history and settings survive a relaunch.

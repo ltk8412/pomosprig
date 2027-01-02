@@ -1,5 +1,9 @@
+// Release builds open no console window on Windows.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 mod icons;
 mod note;
+mod platform;
 mod theme;
 mod ui;
 use gpui::{
@@ -7,10 +11,10 @@ use gpui::{
     WindowHandle, WindowOptions, prelude::*, px, size,
 };
 use gpui_component::Root;
+use platform::Action;
 use pomosprig::{
     app::Model,
     config::{APP_ID, APP_NAME},
-    tray::{self, Action},
 };
 use std::{
     cell::{Cell, RefCell},
@@ -230,8 +234,9 @@ fn show(session: Rc<Session>, focus: bool) {
 }
 
 fn main() {
-    let model = Model::open().expect("Cannot open PomoSprig database");
-    let session = Rc::new(Session::new(model, tray::start()));
+    let dirs = platform::dirs().expect("Cannot locate PomoSprig folders");
+    let model = Model::open(&dirs, platform::audio()).expect("Cannot open PomoSprig database");
+    let session = Rc::new(Session::new(model, platform::start_tray()));
     let mut focus = true;
     loop {
         show(session.clone(), focus);

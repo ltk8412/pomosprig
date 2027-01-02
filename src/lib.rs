@@ -8,4 +8,3 @@ pub mod stopwatch;
 pub mod storage;
 pub mod theme;
 pub mod timer;
-pub mod tray;

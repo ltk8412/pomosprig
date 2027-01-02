@@ -1,0 +1,2 @@
+// GPUI uses icon 1 for its windows. The path starts at desktop/, where build.rs runs.
+1 ICON "../packaging/windows/pomosprig.ico"

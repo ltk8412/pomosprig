@@ -22,24 +22,22 @@ pub const APP_ID: &str = if cfg!(debug_assertions) {
 } else {
     "pomosprig"
 };
-/// The XDG directory for the app's files. Debug builds keep all of them in the repository,
-/// whatever the environment says, so that they never touch real data.
-pub fn app_dir(variable: &str, fallback: &str) -> Result<PathBuf> {
-    if cfg!(debug_assertions) {
-        return Ok(Path::new(env!("CARGO_MANIFEST_DIR")).join(".dev"));
-    }
-    resolve_dir(
-        std::env::var_os(variable).map(PathBuf::from),
-        std::env::var_os("HOME").map(PathBuf::from),
-        fallback,
-    )
-    .with_context(|| format!("Set HOME or {variable}"))
+/// The folders for the app's files. The platform chooses them.
+pub struct Dirs {
+    /// Holds the database and its lock file.
+    pub data: PathBuf,
+    /// Holds `config.yaml`.
+    pub config: PathBuf,
 }
-fn resolve_dir(xdg: Option<PathBuf>, home: Option<PathBuf>, fallback: &str) -> Option<PathBuf> {
-    let base = xdg
-        .filter(|p| p.is_absolute())
-        .or_else(|| home.filter(|p| p.is_absolute()).map(|p| p.join(fallback)))?;
-    Some(base.join("pomosprig"))
+impl Dirs {
+    /// Debug builds keep all files in the repository so that they never touch real data.
+    pub fn debug() -> Self {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join(".dev");
+        Self {
+            data: dir.clone(),
+            config: dir,
+        }
+    }
 }
 pub fn duration(value: &str) -> Result<Duration> {
     let (m, s) = value
@@ -251,36 +249,6 @@ fn replace_setting(source: &str, key: &str, value: &str) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test]
-    fn debug_builds_use_the_repository() -> Result<()> {
-        let repository = Path::new(env!("CARGO_MANIFEST_DIR"));
-        for (variable, fallback) in [
-            ("XDG_DATA_HOME", ".local/share"),
-            ("XDG_CONFIG_HOME", ".config"),
-        ] {
-            let dir = app_dir(variable, fallback)?;
-            if cfg!(debug_assertions) {
-                assert_eq!(dir, repository.join(".dev"));
-            } else {
-                assert!(dir.ends_with("pomosprig") && !dir.starts_with(repository));
-            }
-        }
-        Ok(())
-    }
-    #[test]
-    fn xdg_config_path() {
-        let home = Some(PathBuf::from("/home/test"));
-        for value in [None, Some(""), Some("relative")] {
-            assert_eq!(
-                resolve_dir(value.map(PathBuf::from), home.clone(), ".config"),
-                Some(PathBuf::from("/home/test/.config/pomosprig"))
-            );
-        }
-        assert_eq!(
-            resolve_dir(Some("/custom".into()), None, ".config"),
-            Some("/custom/pomosprig".into())
-        );
-    }
     #[test]
     fn changes_preserve_document_and_detect_external_edits() -> Result<()> {
         let dir = tempfile::tempdir()?;

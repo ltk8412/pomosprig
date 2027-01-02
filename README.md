@@ -3,7 +3,7 @@
   PomoSprig
 </h1>
 
-A compact Pomodoro timer, countdown and stopwatch for Linux that keeps a history of your work. Everything stays on your computer. The default rhythm is 25 minutes of focus, a 5-minute short break, and a 15-minute long break after the fourth focus session.
+A compact Pomodoro timer, countdown and stopwatch for Linux and Windows that keeps a history of your work. Everything stays on your computer. The default rhythm is 25 minutes of focus, a 5-minute short break, and a 15-minute long break after the fourth focus session.
 
 <p align="center">
   <img src="docs/images/pomodoro.png" alt="Pomodoro tab with a running focus session and a formatted note" width="31%">
@@ -13,11 +13,22 @@ A compact Pomodoro timer, countdown and stopwatch for Linux that keeps a history
 
 ## Install
 
-PomoSprig is an AppImage for x86-64 Linux, so there is nothing to install. It needs a graphical session with working graphics drivers. Sound needs `paplay` (Ubuntu package `pulseaudio-utils`) and a PulseAudio-compatible server.
+PomoSprig is a single file for x86-64 Linux or Windows, so there is nothing to install.
+
+### Linux
+
+The AppImage needs a graphical session with working graphics drivers. Sound needs `paplay` (Ubuntu package `pulseaudio-utils`) and a PulseAudio-compatible server.
 
 1. Download `PomoSprig-<version>-x86_64.AppImage` from the [latest release](https://github.com/ltk8412/pomosprig/releases/latest).
 2. Make it executable: `chmod +x PomoSprig-*.AppImage`
 3. Open the AppImage.
+
+### Windows
+
+1. Download `PomoSprig-<version>-x86_64.exe` from the [latest release](https://github.com/ltk8412/pomosprig/releases/latest).
+2. Open it from any folder. The exe is not signed, so Windows may ask you to confirm the first time.
+
+To remove PomoSprig, delete the exe and the [settings and data folders](#settings).
 
 ## Use the timers
 
@@ -41,7 +52,7 @@ Write a session note in the field below the timer. Use the buttons above it, or 
 
 ## Settings
 
-Settings are in `~/.config/pomosprig/config.yaml`, which is created on first launch. Edit the file, then click the reload arrow at the bottom right. Reloading works only while all timers are ready. If the file has a mistake, the app shows it and keeps the previous settings.
+Settings are in `~/.config/pomosprig/config.yaml` on Linux and `%APPDATA%\PomoSprig\config.yaml` on Windows. The file is created on first launch. Edit the file, then click the reload arrow at the bottom right. Reloading works only while all timers are ready. If the file has a mistake, the app shows it and keeps the previous settings.
 
 ```yaml
 sound: true
@@ -94,7 +105,7 @@ theme:
 
 Sessions, pauses and notes are in `~/.local/share/pomosprig/history.sqlite3`. To back them up, quit PomoSprig and copy the file. Notes are stored as Markdown.
 
-If you set `XDG_CONFIG_HOME` or `XDG_DATA_HOME`, PomoSprig uses a `pomosprig` folder there instead.
+If you set `XDG_CONFIG_HOME` or `XDG_DATA_HOME`, PomoSprig uses a `pomosprig` folder there instead. On Windows, history is in `%LOCALAPPDATA%\PomoSprig`.
 
 ## Development
 

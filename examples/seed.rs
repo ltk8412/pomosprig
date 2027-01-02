@@ -1,7 +1,7 @@
 //! Fills the empty development database with sample sessions and notes. Run it with `just seed`.
 use anyhow::{Context, Result, ensure};
 use chrono::{Days, Local, NaiveTime, TimeZone};
-use pomosprig::{config, storage::Store};
+use pomosprig::{config::Dirs, storage::Store};
 use std::fs::File;
 use uuid::Uuid;
 
@@ -62,7 +62,7 @@ fn main() -> Result<()> {
         cfg!(debug_assertions),
         "Only a debug build may seed: a release build uses your real data"
     );
-    let dir = config::app_dir("XDG_DATA_HOME", ".local/share")?;
+    let dir = Dirs::debug().data;
     std::fs::create_dir_all(&dir)?;
     let lock = File::create(dir.join("session.lock"))?;
     lock.try_lock().context("Quit PomoSprig Dev first")?;
