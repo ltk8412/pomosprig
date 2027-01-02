@@ -276,9 +276,9 @@ impl View {
         let enabled = !blocked
             && !m.needs_retry()
             && (mode != Mode::Countdown || !ready || duration(&m.countdown.input).is_ok());
-        let (end_id, end_label, can_end) = match mode {
-            Mode::Pomodoro => ("stop", "Stop", !m.timer.editable() || m.timer.completed > 0),
-            Mode::Countdown => ("reset", "Reset", true),
+        let can_stop = match mode {
+            Mode::Pomodoro => !m.timer.editable() || m.timer.completed > 0,
+            Mode::Countdown => !ready,
         };
         body = body.child(
             row()
@@ -290,7 +290,7 @@ impl View {
                     .flex_1(),
                 )
                 .child(
-                    control(end_id, end_label, false, can_end, cx, move |v, w, cx| {
+                    control("stop", "Stop", false, can_stop, cx, move |v, w, cx| {
                         v.change(|m| m.reset(mode, wall_now()));
                         if mode == Mode::Countdown {
                             v.refresh_time(w, cx);
@@ -375,7 +375,7 @@ fn control<F: Fn(&mut View, &mut Window, &mut Context<View>) + 'static>(
         "start" if label == "Pause" => Some("player-pause"),
         "start" => Some("player-play"),
         "stop" => Some("player-stop"),
-        "reset" | "reload" => Some("rotate-clockwise"),
+        "reload" => Some("rotate-clockwise"),
         "sound-on" => Some("volume"),
         "sound-off" => Some("volume-off"),
         _ => None,

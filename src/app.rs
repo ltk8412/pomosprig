@@ -117,7 +117,7 @@ impl Model {
         self.timer.state == State::Ready && self.countdown.state == State::Ready
     }
     pub fn reload(&mut self) -> Result<()> {
-        ensure!(self.idle(), "Reset or finish both timers before reloading");
+        ensure!(self.idle(), "Stop or finish both timers before reloading");
         self.settings.reload()?;
         self.config_warning = None;
         self.apply_profile();

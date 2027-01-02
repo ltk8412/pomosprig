@@ -19,7 +19,7 @@ There are three tabs: **Pomodoro**, **Timer** and **History**. The app opens on 
 - A one-shot countdown, separate from the Pomodoro cycle. It opens with the first timer preset.
 - Presets fill the minutes:seconds field without starting. A typed value that equals a preset highlights that preset.
 - Input is one or more minute digits, a colon, and two seconds digits from 00 to 59. Zero, signs, fractions and overflow are rejected beside the field, and Start is disabled.
-- The field is hidden and the presets are disabled while running or paused. Reset and completion both return to the initial time.
+- The field is hidden and the presets are disabled while running or paused. Stop and completion both return to the initial time. Stop also records when the session ended, and is disabled when the timer is ready.
 
 ### One running timer
 
@@ -31,7 +31,7 @@ Pause opens a form that needs a nonblank reason. The clock keeps running until t
 
 ### Notes
 
-Each timer has its own draft. Drafts are saved automatically and survive completion, reset and restart. A completed focus session or countdown stores a trimmed copy; a blank note is stored as none. Breaks hide the field and never store a note.
+Each timer has its own draft. Drafts are saved automatically and survive completion, stop and restart. A completed focus session or countdown stores a trimmed copy; a blank note is stored as none. Breaks hide the field and never store a note.
 
 ### History
 
@@ -85,9 +85,9 @@ Sessions, pauses and drafts are in `history.sqlite3` under `$XDG_DATA_HOME/pomos
 | `drafts` | The current note for each timer |
 
 - Timestamps are UTC seconds. Elapsed time uses a monotonic clock, so wall-clock changes do not affect a running timer.
-- Start, pause, resume, stop and reset write to the database before changing the timer, so a failed write leaves it unchanged.
+- Start, pause, resume and stop write to the database before changing the timer, so a failed write leaves it unchanged.
 - Completion advances the timer first and holds the result until it is saved. **Retry save** appears if the write fails, and neither timer can start until it succeeds. Saving updates the existing row, so a retry cannot add a duplicate.
-- Stop, Reset and Quit close an open pause, mark the session abandoned and record its end in `finished_utc`. After a crash, the next launch marks unfinished sessions abandoned and leaves an open pause without an end time.
+- Stop and Quit close an open pause, mark the session abandoned and record its end in `finished_utc`. After a crash, the next launch marks unfinished sessions abandoned and leaves an open pause without an end time.
 
 ## Sound
 
@@ -100,7 +100,7 @@ Sessions, pauses and drafts are in `history.sqlite3` under `$XDG_DATA_HOME/pomos
 | Break starts | Drop | 135 ms |
 | Break ends | Bell | 760 ms |
 
-Cues also play while the window is hidden. Automatic starts play only the cue for the phase that ended. Pause, resume, stop, reset and save retries are silent. A new cue replaces one still playing, and muting stops playback. Timers work normally without audio.
+Cues also play while the window is hidden. Automatic starts play only the cue for the phase that ended. Pause, resume, stop and save retries are silent. A new cue replaces one still playing, and muting stops playback. Timers work normally without audio.
 
 ## Build and delivery
 
