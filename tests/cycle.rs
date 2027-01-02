@@ -131,12 +131,20 @@ fn reload_preserves_drafts_cycles_and_manual_time() -> anyhow::Result<()> {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("config.yaml");
     let (settings, _) = Settings::open(path.clone());
-    let mut m = Model::new(Store::open(":memory:")?, settings, |_| {})?;
+    let data = dir.path().join("test.db");
+    let mut m = Model::new(Store::open(&data)?, settings, |_| {})?;
+    let check = Connection::open(&data)?;
     let n = Instant::now();
     m.set_draft(Pomodoro, "keep".into());
     m.edit_time("01:23".into());
     m.start(Pomodoro, n, 0)?;
-    m.tick(n + Duration::from_secs(1500), 1500)?;
+    // A failed save stops the chain and leaves the break ready.
+    check.execute_batch("CREATE TRIGGER fail BEFORE UPDATE OF state ON sessions BEGIN SELECT RAISE(ABORT,'disk full'); END;")?;
+    assert!(m.tick(n + Duration::from_secs(1500), 1500).is_err());
+    check.execute_batch("DROP TRIGGER fail;")?;
+    m.retry()?;
+    assert_eq!(m.timer.phase, Phase::Short);
+    assert_eq!(m.state(Pomodoro), State::Ready);
     fs::write(
         &path,
         DEFAULT.replace(
@@ -150,7 +158,9 @@ fn reload_preserves_drafts_cycles_and_manual_time() -> anyhow::Result<()> {
     m.start(Pomodoro, n, 2000)?;
     m.tick(n + Duration::from_secs(300), 2300)?;
     assert_eq!(m.timer.profile.name, "Deep work");
+    assert!(matches!(m.state(Pomodoro), State::Running(_)));
     assert_eq!(m.draft(Pomodoro), "keep");
+    m.reset(Pomodoro, 2301)?;
     fs::write(&path, "broken: [")?;
     assert!(m.reload().is_err());
     assert_eq!(m.settings.config.active().name, "Deep work");
@@ -231,7 +241,6 @@ fn breaks_enforce_pause_reasons_and_block_reload() -> anyhow::Result<()> {
 
         // A valid edit on disk must stay unread until both timers are ready.
         fs::write(&config, yaml.replace("sound: true", "sound: false"))?;
-        m.start(Pomodoro, at(1500), 1500)?;
         let id = m.run_id(Pomodoro).unwrap().to_owned();
         assert!(m.reload().is_err());
         assert!(m.select("Deep work").is_err());
@@ -286,6 +295,8 @@ fn breaks_enforce_pause_reasons_and_block_reload() -> anyhow::Result<()> {
             )
         );
         assert_eq!(m.history[0].entries.len(), 1);
+        assert!(m.reload().is_err());
+        m.reset(Pomodoro, end as i64)?;
         m.reload()?;
         assert!(!m.settings.config.sound);
     }
@@ -324,5 +335,126 @@ fn unwritable_config_keeps_settings_and_running_timer() -> anyhow::Result<()> {
     );
     m.sound()?;
     assert!(!m.settings.config.sound);
+    Ok(())
+}
+#[test]
+fn cycle_repeats_until_stopped() -> anyhow::Result<()> {
+    for breaks in [0, 3] {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("test.db");
+        let config = dir.path().join("config.yaml");
+        fs::write(
+            &config,
+            DEFAULT.replace(
+                "short_breaks_before_long: 3",
+                &format!("short_breaks_before_long: {breaks}"),
+            ),
+        )?;
+        let (settings, _) = Settings::open(config);
+        let cues = Rc::new(RefCell::new(vec![]));
+        let sink = cues.clone();
+        let mut m = Model::new(Store::open(&path)?, settings, move |c| {
+            sink.borrow_mut().push(c)
+        })?;
+        let check = Connection::open(&path)?;
+        let origin = Instant::now();
+        let mut expected = vec![Some(Cue::Click)];
+        let mut t = 0;
+        m.start(Pomodoro, origin, 0)?;
+        for _ in 0..2 {
+            for i in 0..=breaks {
+                let (rest, length) = if i == breaks {
+                    (Phase::Long, 900)
+                } else {
+                    (Phase::Short, 300)
+                };
+                for (phase, length, cue) in
+                    [(Phase::Focus, 1500, Cue::Chime), (rest, length, Cue::Bell)]
+                {
+                    assert_eq!(m.timer.phase, phase);
+                    t += length;
+                    m.tick(origin + Duration::from_secs(t), t as i64)?;
+                    assert!(matches!(m.state(Pomodoro), State::Running(_)));
+                    expected.push(Some(cue));
+                }
+            }
+            assert_eq!((m.timer.phase, m.timer.completed), (Phase::Focus, 0));
+        }
+        assert_eq!(*cues.borrow(), expected);
+
+        // Stop partway through the following break.
+        t += 1500;
+        m.tick(origin + Duration::from_secs(t), t as i64)?;
+        assert_ne!(m.timer.phase, Phase::Focus);
+        let id = m.run_id(Pomodoro).unwrap().to_owned();
+        let focus = m.history.iter().map(|d| d.focus).sum::<i64>();
+        m.reset(Pomodoro, t as i64 + 60)?;
+        assert_eq!((m.timer.phase, m.timer.completed), (Phase::Focus, 0));
+        assert_eq!(m.state(Pomodoro), State::Ready);
+        assert_eq!(
+            check.query_row(
+                "SELECT state, started_utc, finished_utc FROM sessions WHERE id=?",
+                [&id],
+                |r| Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, i64>(1)?,
+                    r.get::<_, i64>(2)?
+                )),
+            )?,
+            ("abandoned".into(), t as i64, t as i64 + 60)
+        );
+        m.tick(origin + Duration::from_secs(t + 9999), t as i64 + 9999)?;
+        assert_eq!(m.state(Pomodoro), State::Ready);
+        assert_eq!(m.history.iter().map(|d| d.focus).sum::<i64>(), focus);
+    }
+    Ok(())
+}
+#[test]
+fn failed_automatic_start_leaves_next_phase_ready() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("test.db");
+    let (settings, _) = Settings::open(dir.path().join("config.yaml"));
+    let mut m = Model::new(Store::open(&path)?, settings, |_| {})?;
+    let check = Connection::open(&path)?;
+    let now = Instant::now();
+    m.start(Pomodoro, now, 0)?;
+    check.execute_batch(
+        "CREATE TRIGGER fail BEFORE INSERT ON sessions BEGIN SELECT RAISE(ABORT,'disk full'); END;",
+    )?;
+    let end = now + Duration::from_secs(1500);
+    assert!(m.tick(end, 1500).is_err());
+    assert!(!m.needs_retry());
+    assert_eq!(m.history[0].focus, 1500);
+    assert_eq!(m.timer.phase, Phase::Short);
+    assert_eq!(m.state(Pomodoro), State::Ready);
+    check.execute_batch("DROP TRIGGER fail;")?;
+    m.start(Pomodoro, end, 1501)?;
+    assert!(matches!(m.state(Pomodoro), State::Running(_)));
+    Ok(())
+}
+#[test]
+fn quit_stops_both_timers_and_records_their_end() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("test.db");
+    let (settings, _) = Settings::open(dir.path().join("config.yaml"));
+    let mut m = Model::new(Store::open(&path)?, settings, |_| {})?;
+    let now = Instant::now();
+    m.start(Pomodoro, now, 10)?;
+    let id = m.run_id(Pomodoro).unwrap().to_owned();
+    m.pause(Pomodoro, &id, "call", now, 20)?;
+    m.start(Countdown, now, 30)?;
+    m.quit(40)?;
+    assert!(m.idle());
+    let rows = Connection::open(&path)?
+        .prepare("SELECT phase, state, finished_utc FROM sessions ORDER BY started_utc")?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+        .collect::<Result<Vec<(String, String, i64)>, _>>()?;
+    assert_eq!(
+        rows,
+        [
+            ("focus".into(), "abandoned".into(), 40),
+            ("countdown".into(), "abandoned".into(), 40)
+        ]
+    );
     Ok(())
 }

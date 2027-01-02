@@ -15,6 +15,7 @@ macro_rules! icons {
 icons!(
     "player-play",
     "player-pause",
+    "player-stop",
     "rotate-clockwise",
     "clock",
     "tomato",

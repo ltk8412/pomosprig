@@ -31,7 +31,7 @@ The root crate `pomosprig` is the UI-free core. `desktop/` is a separate package
 - Time is always passed in as `now: Instant` (elapsed time) and `wall: i64` (UTC seconds for storage). Tests drive whole cycles this way, using `Model::new` with a temporary store, a temporary config, and a closure that records cues. `Model::open` is the production constructor with XDG paths and a single-instance lock.
 - Only one timer may run, but the other can be paused. Config reload requires both to be `Ready`.
 - `start`, `pause`, and `reset` write to the database before changing in-memory state, so a storage failure leaves the timer unchanged.
-- Completion works the other way round: the timer advances first and the result is held in `pending` until `retry` saves it. New starts are refused while a save is pending.
+- Completion works the other way round: the timer advances first and the result is held in `pending` until `retry` saves it. New starts are refused while a save is pending. Once a Pomodoro phase is saved, `tick` starts the next one without a start cue.
 - Profile changes apply only while the timer is `editable()`. `apply_profile` is called again after resets and phase changes to pick up deferred ones.
 
 **The process outlives the window.** GPUI 0.2 ends its Linux event loop when the last window closes, so `main` in `desktop/src/main.rs` alternates between `show` (a new GPUI `Application` and `View`) and `wait_in_tray` (a blocking loop that keeps ticking the model). Anything that must survive closing to the tray belongs in `Session` or `Model`, not in `View`. Both loops tick every 100 ms through `Model::maintain`, which also flushes dirty drafts. Without a tray watcher, closing minimizes the window instead.

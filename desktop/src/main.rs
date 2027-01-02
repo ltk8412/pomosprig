@@ -228,11 +228,15 @@ mod tests {
             .start(Pomodoro, now, wall_now())
             .unwrap();
         session.tick_hidden(now + Duration::from_secs(1500));
-        assert_eq!(session.model.borrow().draft(Pomodoro), "Draft");
+        {
+            let model = session.model.borrow();
+            assert_eq!(model.draft(Pomodoro), "Draft");
+            assert_eq!(model.timer.phase, Phase::Short);
+            assert!(matches!(model.timer.state, State::Running(_)));
+        }
         tx.send(Action::Quit).unwrap();
         assert_eq!(session.wait_in_tray(), None);
         let model = session.model.borrow();
-        assert_eq!(model.timer.phase, Phase::Short);
         let entries = &model.history[0].entries;
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0].note.as_deref(), Some("Draft"));

@@ -26,7 +26,7 @@ The [core](Cargo.toml) and [desktop](desktop/Cargo.toml) have separate manifests
 
 ## Using the timers
 
-- On **Pomodoro**, select a rhythm before starting focus. Start each focus session and break manually. The short break count sets how many short breaks precede a long one.
+- On **Pomodoro**, select a rhythm before starting focus. Press Start once: focus sessions and breaks then follow each other, and the cycle repeats after the long break. Stop ends the run, records when it ended, and returns to the first focus session. The short break count sets how many short breaks precede a long one.
 - On **Timer**, click a preset or enter minutes and two seconds digits, such as `03:30`, then click Start. Reset restores the last valid initial duration. A fresh start plays a click and completion plays a chime when sound is enabled.
 - One timer can run at a time. Pause opens a reason form. The clock keeps counting until you confirm a nonblank reason. You can then run the other timer or resume the paused one.
 - Each timer keeps its own autosaved note draft. Completed focus sessions and countdowns keep a copy in **History**, grouped by local completion date with separate daily totals.
@@ -36,7 +36,7 @@ The [core](Cargo.toml) and [desktop](desktop/Cargo.toml) have separate manifests
 
 On first launch PomoSprig installs [the default YAML configuration](src/default.yaml) at `$XDG_CONFIG_HOME/pomosprig/config.yaml`, or `~/.config/pomosprig/config.yaml` when the variable is empty, relative, or unset. Edit `pomodoro_presets` and `timer_presets` in file order. Use the reload arrow beside the speaker icon when both timers are ready. A running or paused session disables reload. The active Pomodoro preset and speaker setting persist in the same file. Invalid edits show a diagnostic and preserve the last loaded settings.
 
-Sessions, pause intervals and draft notes live in `$XDG_DATA_HOME/pomosprig/history.sqlite3`, normally `~/.local/share/pomosprig/history.sqlite3`. Notes and pause reasons are plain text. Each pause records its reason and UTC boundaries. Reset and Quit abandon unfinished sessions. After an interrupted exit, an unknown pause end stays empty. History shows completed sessions and excludes paused time from duration totals.
+Sessions, pause intervals and draft notes live in `$XDG_DATA_HOME/pomosprig/history.sqlite3`, normally `~/.local/share/pomosprig/history.sqlite3`. Notes and pause reasons are plain text. Each pause records its reason and UTC boundaries. Stop, Reset and Quit mark unfinished sessions abandoned and record their end time. After an interrupted exit, an unknown pause end stays empty. History shows completed sessions and excludes paused time from duration totals.
 
 ### UI colors
 
@@ -79,5 +79,5 @@ See the [project brief](PROJECT.md) and the [design](docs/design.md).
 
 ## Asset credits
 
-- [Tabler Icons](https://tabler.io/icons) by Paweł Kuna, © 2020–2026, provided under the [MIT license](desktop/assets/icons/LICENSE). The app embeds the outline SVGs for [Play](https://tabler.io/icons/icon/player-play), [Pause](https://tabler.io/icons/icon/player-pause), [Reset](https://tabler.io/icons/icon/rotate-clockwise), [Timer](https://tabler.io/icons/icon/clock), [History](https://tabler.io/icons/icon/history), [Sound on](https://tabler.io/icons/icon/volume), and [Sound off](https://tabler.io/icons/icon/volume-off).
+- [Tabler Icons](https://tabler.io/icons) by Paweł Kuna, © 2020–2026, provided under the [MIT license](desktop/assets/icons/LICENSE). The app embeds the outline SVGs for [Play](https://tabler.io/icons/icon/player-play), [Pause](https://tabler.io/icons/icon/player-pause), [Stop](https://tabler.io/icons/icon/player-stop), [Reset](https://tabler.io/icons/icon/rotate-clockwise), [Timer](https://tabler.io/icons/icon/clock), [History](https://tabler.io/icons/icon/history), [Sound on](https://tabler.io/icons/icon/volume), and [Sound off](https://tabler.io/icons/icon/volume-off).
 - PomoSprig’s [Pomodoro tab icon](desktop/assets/icons/tomato.svg), [application and tray icon](packaging/linux/pomosprig.svg) and [synthesized timer cues](src/audio.rs) were created for this project. The audio uses no third-party recordings.

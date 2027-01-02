@@ -86,7 +86,14 @@ impl Store {
     pub fn abandon(&mut self, id: &str, wall: i64) -> Result<()> {
         let tx = self.0.transaction()?;
         Self::close_pause(&tx, id, wall)?;
-        tx.execute("UPDATE sessions SET state='abandoned' WHERE id=?", [id])?;
+        tx.execute(
+            "UPDATE sessions SET state='abandoned',
+             finished_utc=max(started_utc,?1,coalesce(
+                (SELECT max(paused_end_utc) FROM session_pauses WHERE session_id=?2),
+                started_utc))
+             WHERE id=?2",
+            params![wall, id],
+        )?;
         tx.commit()?;
         Ok(())
     }

@@ -195,6 +195,13 @@ impl Model {
         self.runs[m as usize].as_deref()
     }
     pub fn start(&mut self, m: Mode, now: Instant, wall: i64) -> Result<()> {
+        if let Some(cue) = self.begin(m, now, wall)? {
+            self.cue(cue);
+        }
+        Ok(())
+    }
+    /// Starts or resumes a timer and returns the cue for a fresh start.
+    fn begin(&mut self, m: Mode, now: Instant, wall: i64) -> Result<Option<Cue>> {
         ensure!(
             !matches!(self.state(m.other()), State::Running(_)),
             "Pause {} first",
@@ -231,22 +238,18 @@ impl Model {
             self.db
                 .resume(self.run_id(m).context("Missing session")?, wall)?;
         }
-        match m {
-            Mode::Pomodoro => {
-                if let Some(e) = self.timer.toggle(now) {
-                    self.cue(e.into());
-                }
-            }
+        Ok(match m {
+            Mode::Pomodoro => self.timer.toggle(now).map(Cue::from),
             Mode::Countdown => {
                 if let Some(d) = duration {
                     self.countdown.start(now, d);
-                    self.cue(Cue::Click);
+                    Some(Cue::Click)
                 } else {
                     self.countdown.state = State::Running(now);
+                    None
                 }
             }
-        }
-        Ok(())
+        })
     }
     pub fn pause(
         &mut self,
@@ -275,16 +278,14 @@ impl Model {
         }
         Ok(())
     }
+    /// Ends any unfinished session. Pomodoro returns to the first focus of a cycle.
     pub fn reset(&mut self, m: Mode, wall: i64) -> Result<()> {
         if let Some(id) = &self.runs[m as usize] {
             self.db.abandon(id, wall)?;
             self.runs[m as usize] = None;
         }
         match m {
-            Mode::Pomodoro => {
-                self.timer.reset();
-                self.apply_profile();
-            }
+            Mode::Pomodoro => self.timer = Timer::new(self.settings.config.active().clone()),
             Mode::Countdown => self.countdown.reset(),
         }
         Ok(())
@@ -318,6 +319,10 @@ impl Model {
                 note,
             });
             self.retry()?;
+            if m == Mode::Pomodoro {
+                // Stay silent so the start cue does not cut off the completion cue.
+                self.begin(m, now, wall)?;
+            }
         }
         Ok(())
     }

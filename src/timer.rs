@@ -46,7 +46,7 @@ impl Timer {
             Phase::Long => self.profile.long,
         }
     }
-    pub fn reset(&mut self) {
+    fn reset(&mut self) {
         self.state = State::Ready;
         self.remaining = self.duration(self.phase);
     }

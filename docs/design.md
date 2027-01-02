@@ -8,9 +8,10 @@ There are three tabs: **Pomodoro**, **Timer** and **History**. The app opens on 
 
 ### Pomodoro
 
-- Every focus session and break starts manually. The default rhythm is 25 minutes of focus, 5-minute short breaks, and a 15-minute long break after the fourth focus session.
+- Start begins a run. Each focus session and break then starts automatically when the previous one ends, and the cycle repeats until stopped. The default rhythm is 25 minutes of focus, 5-minute short breaks, and a 15-minute long break after the fourth focus session.
 - `short_breaks_before_long` counts the short breaks in a cycle. Zero gives a long break after every focus session. Finishing the long break starts a new cycle.
-- Reset restores the current phase to its full duration and keeps the cycle count.
+- Stop ends the whole run, records when the current session ended, and returns to the first focus session of a cycle. It is disabled when there is nothing to stop.
+- If a finished session cannot be saved, or the next one cannot be recorded, the run halts with the next phase ready. Press Start to continue.
 - Presets can be switched only while focus is ready. Choosing a different one starts a new cycle. Choosing the active one does nothing.
 
 ### Timer
@@ -41,7 +42,7 @@ Completed focus sessions and countdowns are grouped by the local date they finis
 - Closing the window hides it to the tray, and timing continues. Show PomoSprig, or activating the tray icon, opens it again. Only the tray menu offers Quit.
 - Without a tray, closing minimizes the window. If the tray disappears while the window is hidden, the window returns without requesting focus.
 - GPUI 0.2 ends its Linux event loop when the last window closes. `desktop/src/main.rs` therefore alternates between a GPUI application and a blocking tray loop. `Session` and `Model` outlive both. Each loop ticks every 100 ms.
-- Quit saves drafts, retries a pending completion, and abandons unfinished sessions. If any of that fails, the app stays open and shows the error.
+- Quit saves drafts, retries a pending completion, and stops both timers, recording when their sessions ended. If any of that fails, the app stays open and shows the error.
 
 ## Configuration
 
@@ -59,7 +60,7 @@ Only the speaker toggle and the active Pomodoro preset are written back. `Settin
 
 Reload is available only when both timers are ready; the model enforces this too. It never writes to the file or changes drafts. A failure keeps the previous settings and shows the error.
 
-- A changed Pomodoro preset applies at once when focus is ready. During a ready break it waits for the next focus session, and the UI says so.
+- A changed Pomodoro preset applies at once when focus is ready. During a ready break, possible only after a run halts on a storage error, it waits for the next focus session, and the UI says so.
 - A selected timer preset is refreshed by name. If it was removed, its time stays as a custom value. Typed input is preserved.
 - New colors apply immediately and keep the current tab, input text and keyboard focus.
 
@@ -84,9 +85,9 @@ Sessions, pauses and drafts are in `history.sqlite3` under `$XDG_DATA_HOME/pomos
 | `drafts` | The current note for each timer |
 
 - Timestamps are UTC seconds. Elapsed time uses a monotonic clock, so wall-clock changes do not affect a running timer.
-- Start, pause, resume and reset write to the database before changing the timer, so a failed write leaves it unchanged.
+- Start, pause, resume, stop and reset write to the database before changing the timer, so a failed write leaves it unchanged.
 - Completion advances the timer first and holds the result until it is saved. **Retry save** appears if the write fails, and neither timer can start until it succeeds. Saving updates the existing row, so a retry cannot add a duplicate.
-- Reset and Quit close an open pause and mark the session abandoned. After a crash, the next launch marks unfinished sessions abandoned and leaves an open pause without an end time.
+- Stop, Reset and Quit close an open pause, mark the session abandoned and record its end in `finished_utc`. After a crash, the next launch marks unfinished sessions abandoned and leaves an open pause without an end time.
 
 ## Sound
 
@@ -99,7 +100,7 @@ Sessions, pauses and drafts are in `history.sqlite3` under `$XDG_DATA_HOME/pomos
 | Break starts | Drop | 135 ms |
 | Break ends | Bell | 760 ms |
 
-Cues also play while the window is hidden. Pause, resume, reset and save retries are silent. A new cue replaces one still playing, and muting stops playback. Timers work normally without audio.
+Cues also play while the window is hidden. Automatic starts play only the cue for the phase that ended. Pause, resume, stop, reset and save retries are silent. A new cue replaces one still playing, and muting stops playback. Timers work normally without audio.
 
 ## Build and delivery
 
