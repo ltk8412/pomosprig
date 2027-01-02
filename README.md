@@ -75,7 +75,7 @@ Run `just appimage` on x86-64 Linux. Packaging uses `linuxdeploy` from your PATH
 
 The [Linux workflow](.github/workflows/appimage.yml) checks and builds the desktop on pushes and pull requests. Version tags starting with `v` and manual runs also package the app. Download and extract the workflow artifact, make the AppImage executable with `chmod +x PomoSprig-*.AppImage`, then launch it. Audio uses the host's `paplay`.
 
-See the [project brief](PROJECT.md), [acceptance criteria](docs/plans/01-features.md), [implementation plan](docs/plans/02-implementation.md), [audio plan](docs/plans/03-audio.md), and [configuration and countdown plan](docs/plans/04-config-and-countdown.md).
+See the [project brief](PROJECT.md) and the [design](docs/design.md).
 
 ## Asset credits
 

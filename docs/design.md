@@ -1,0 +1,128 @@
+# PomoSprig design
+
+How PomoSprig behaves and why, as implemented. This replaces the numbered plans that guided the first release; they remain in git history under `docs/plans/`. The [README](../README.md) covers setup, usage and the theme key table. Update this file when behavior changes.
+
+## Timers
+
+There are three tabs: **Pomodoro**, **Timer** and **History**. The app opens on Pomodoro in a resizable 368 × 340 window. Reload config and the speaker toggle sit beside the tabs.
+
+### Pomodoro
+
+- Every focus session and break starts manually. The default rhythm is 25 minutes of focus, 5-minute short breaks, and a 15-minute long break after the fourth focus session.
+- `short_breaks_before_long` counts the short breaks in a cycle. Zero gives a long break after every focus session. Finishing the long break starts a new cycle.
+- Reset restores the current phase to its full duration and keeps the cycle count.
+- Presets can be switched only while focus is ready. Choosing a different one starts a new cycle. Choosing the active one does nothing.
+
+### Timer
+
+- A one-shot countdown, separate from the Pomodoro cycle. It opens with the first timer preset.
+- Presets fill the minutes:seconds field without starting. A typed value that equals a preset highlights that preset.
+- Input is one or more minute digits, a colon, and two seconds digits from 00 to 59. Zero, signs, fractions and overflow are rejected beside the field, and Start is disabled.
+- The field is hidden and the presets are disabled while running or paused. Reset and completion both return to the initial time.
+
+### One running timer
+
+Only one timer runs at a time, including breaks. The model rejects Start and Resume while the other timer runs, and the UI disables the button and says which timer to pause. A paused timer keeps its remaining time while the other runs.
+
+### Pausing
+
+Pause opens a form that needs a nonblank reason. The clock keeps running until the reason is confirmed. Cancel or Escape closes the form. If the session expires first, it completes normally and no pause is recorded. A failed write leaves the timer running and the form open.
+
+### Notes
+
+Each timer has its own draft. Drafts are saved automatically and survive completion, reset and restart. A completed focus session or countdown stores a trimmed copy; a blank note is stored as none. Breaks hide the field and never store a note.
+
+### History
+
+Completed focus sessions and countdowns are grouped by the local date they finished, newest first, with separate Focus and Timer totals. Each day expands to show durations, start and finish times, and notes. Breaks, paused time and abandoned sessions are excluded.
+
+## Window and tray
+
+- Closing the window hides it to the tray, and timing continues. Show PomoSprig, or activating the tray icon, opens it again. Only the tray menu offers Quit.
+- Without a tray, closing minimizes the window. If the tray disappears while the window is hidden, the window returns without requesting focus.
+- GPUI 0.2 ends its Linux event loop when the last window closes. `desktop/src/main.rs` therefore alternates between a GPUI application and a blocking tray loop. `Session` and `Model` outlive both. Each loop ticks every 100 ms.
+- Quit saves drafts, retries a pending completion, and abandons unfinished sessions. If any of that fails, the app stays open and shows the error.
+
+## Configuration
+
+Presets, the active Pomodoro preset, sound and theme live in `config.yaml` under `$XDG_CONFIG_HOME/pomosprig`, or `~/.config/pomosprig` when that variable is unset, empty or relative. First launch installs [the default file](../src/default.yaml).
+
+- Both preset lists must be nonempty. Names are trimmed and must be nonblank and unique within a list, ignoring case. Pomodoro durations are positive whole minutes.
+- The whole file is validated before anything is applied. Type and theme errors include the path to the field.
+- An invalid or unreadable file at startup shows a warning and uses temporary defaults. Changes made in the UI are then not written to disk until a reload succeeds.
+
+### Saving
+
+Only the speaker toggle and the active Pomodoro preset are written back. `Settings::save` replaces that one value in the YAML text, which preserves comments, order and formatting. It refuses to save if the file changed on disk since it was loaded. The write is atomic and follows symlinks.
+
+### Reloading
+
+Reload is available only when both timers are ready; the model enforces this too. It never writes to the file or changes drafts. A failure keeps the previous settings and shows the error.
+
+- A changed Pomodoro preset applies at once when focus is ready. During a ready break it waits for the next focus session, and the UI says so.
+- A selected timer preset is refreshed by name. If it was removed, its time stays as a custom value. Typed input is preserved.
+- New colors apply immediately and keep the current tab, input text and keyboard focus.
+
+## Theme
+
+`black` is the only base theme. The `theme` section and each color in it are optional, and omitted colors use the built-in value. Colors are quoted six-digit RGB strings. Unknown bases and keys are errors. See the [key table](../README.md#ui-colors).
+
+- `src/theme.rs` holds plain RGB values. `desktop/src/theme.rs` maps them to gpui-component. The palette is applied at startup, on reload, and whenever the window is reopened.
+- Selected tabs, presets and the expanded history day use the primary fill.
+- The focus ring is drawn outside each button, separated by a gap in the background color, because the default ring and primary colors have similar brightness.
+- Selected input text uses the primary foreground. This needs the [gpui-component patch](../desktop/vendor/gpui-component/PATCH.md).
+- Default enabled text meets a 4.5:1 contrast ratio, checked by a test.
+
+## Storage
+
+Sessions, pauses and drafts are in `history.sqlite3` under `$XDG_DATA_HOME/pomosprig`, or `~/.local/share/pomosprig`. A lock file beside it allows one running instance. The schema is in [001.sql](../migrations/001.sql).
+
+| Table | Contents |
+| --- | --- |
+| `sessions` | One row per started focus session, break or countdown, with its state: in progress, completed or abandoned |
+| `session_pauses` | One row per confirmed pause, with its reason and start and end times. At most one is open per session |
+| `drafts` | The current note for each timer |
+
+- Timestamps are UTC seconds. Elapsed time uses a monotonic clock, so wall-clock changes do not affect a running timer.
+- Start, pause, resume and reset write to the database before changing the timer, so a failed write leaves it unchanged.
+- Completion advances the timer first and holds the result until it is saved. **Retry save** appears if the write fails, and neither timer can start until it succeeds. Saving updates the existing row, so a retry cannot add a duplicate.
+- Reset and Quit close an open pause and mark the session abandoned. After a crash, the next launch marks unfinished sessions abandoned and leaves an open pause without an end time.
+
+## Sound
+
+`src/audio.rs` synthesizes four cues and streams them to the host's `paplay` from a background thread.
+
+| Event | Cue | Duration |
+| --- | --- | --- |
+| Focus or countdown starts | Click | 75 ms |
+| Focus or countdown ends | Chime | 540 ms |
+| Break starts | Drop | 135 ms |
+| Break ends | Bell | 760 ms |
+
+Cues also play while the window is hidden. Pause, resume, reset and save retries are silent. A new cue replaces one still playing, and muting stops playback. Timers work normally without audio.
+
+## Build and delivery
+
+The UI-free core and the `desktop/` package have separate manifests and lockfiles, so the core can be tested without desktop dependencies. Local work and CI share the `justfile`.
+
+The [Linux workflow](../.github/workflows/appimage.yml) checks and builds on every push and pull request. Version tags and manual runs also package an x86-64 AppImage.
+
+## Verification
+
+`just check` runs formatting, Clippy and all tests. Tests use temporary files and injected time.
+
+| Location | Coverage |
+| --- | --- |
+| `src/timer.rs` | Cycles with zero, one and three short breaks, late ticks, pause and reset |
+| `src/config.rs` | Path resolution, validation, preserved edits, symlinks, inaccessible files, theme values and contrast |
+| `src/audio.rs` | Cue selection and generated samples |
+| `tests/cycle.rs` | One running timer, pauses, breaks, reload rules, failed writes and retries, sound cues |
+| `tests/history.rs` | Daily totals across local midnight |
+| `desktop/src/main.rs` | Hidden completion, restoring from the tray, tray loss |
+
+Check these by hand before a release:
+
+- Hover, disabled and keyboard focus states on every tab, including with custom colors.
+- Hide, restore and Quit, both with and without a tray.
+- All four cues, including while hidden and muted.
+- The downloaded AppImage: it opens, and history and settings survive a relaunch.

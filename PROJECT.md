@@ -10,4 +10,4 @@ A compact Linux Pomodoro and countdown timer built with Rust and GPUI.
 - Close to the system tray and keep timing. Quit from the tray menu.
 - Build the Linux AppImage with GitHub Actions. Use the shared justfile for development, tests, and builds.
 
-See [configuration and controls](README.md#using-the-timers) and [plan 04](docs/plans/04-config-and-countdown.md).
+See [configuration and controls](README.md#using-the-timers) and the [design](docs/design.md).
