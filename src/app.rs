@@ -2,7 +2,7 @@ use crate::{
     audio::{Audio, Cue},
     config::{self, Settings},
     countdown::Countdown,
-    storage::{Day, Store},
+    storage::{Day, Entry, Store},
     timer::{Phase, State, Timer},
 };
 use anyhow::{Context, Result, ensure};
@@ -174,6 +174,13 @@ impl Model {
         if self.settings.config.sound {
             (self.audio)(Some(cue));
         }
+    }
+    /// The most recently completed focus session or countdown.
+    pub fn latest(&self, m: Mode) -> Option<&Entry> {
+        self.history
+            .iter()
+            .flat_map(|day| &day.entries)
+            .find(|e| e.timer == (m == Mode::Countdown))
     }
     pub fn draft(&self, m: Mode) -> &str {
         &self.drafts[m as usize]

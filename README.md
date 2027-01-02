@@ -29,7 +29,7 @@ The [core](Cargo.toml) and [desktop](desktop/Cargo.toml) have separate manifests
 - On **Pomodoro**, select a rhythm before starting focus. Press Start once: focus sessions and breaks then follow each other, and the cycle repeats after the long break. Stop ends the run, records when it ended, and returns to the first focus session. The short break count sets how many short breaks precede a long one.
 - On **Timer**, click a preset, or click the minutes or seconds and type a new number, then click Start. Stop ends the countdown, records when it ended, and returns to the initial duration. A fresh start plays a click and completion plays a chime when sound is enabled.
 - One timer can run at a time. Pause opens a reason form. The clock keeps counting until you confirm a nonblank reason. You can then run the other timer or resume the paused one.
-- Each timer keeps its own autosaved note draft. Completed focus sessions and countdowns keep a copy in **History**, grouped by local completion date with separate daily totals.
+- Each timer keeps its own autosaved note draft. Completed focus sessions and countdowns keep a copy in **History**, grouped by local completion date with separate daily totals. The latest one is also shown above the note field.
 - Closing the window keeps timing in the tray. Choose **Show PomoSprig** to return or **Quit** to exit. Without a tray watcher the close button minimizes the window.
 
 ### Settings and data

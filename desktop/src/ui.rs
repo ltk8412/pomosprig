@@ -11,7 +11,7 @@ use gpui_component::{
 use pomosprig::{
     app::{Mode, Model, wall_now},
     config::{display, duration},
-    storage::local_time,
+    storage::{Entry, local_time},
     theme::Palette,
     timer::{Phase, State},
 };
@@ -102,6 +102,24 @@ fn typed_time(inputs: &[Entity<InputState>; 2], cx: &gpui::App) -> String {
     // SharedString ignores padding, so format plain strings.
     let [minutes, seconds] = inputs.each_ref().map(|i| i.read(cx).value().to_string());
     format!("{minutes:0>2}:{seconds:0>2}")
+}
+/// One line about a completed session. The date is left out for today.
+fn summary(entry: &Entry) -> String {
+    let format = |wall, format| local_time(wall, format).unwrap_or_default();
+    let day = format(entry.finished, "%Y-%m-%d");
+    let mut text = format!("Last: {} · ", display(entry.seconds as u64));
+    if day != format(wall_now(), "%Y-%m-%d") {
+        text += &format!("{day} ");
+    }
+    text += &format!(
+        "{} – {}",
+        format(entry.started, "%H:%M"),
+        format(entry.finished, "%H:%M")
+    );
+    if let Some(note) = &entry.note {
+        text += &format!(" · {note}");
+    }
+    text
 }
 fn row() -> Div {
     div().flex().items_center().justify_center().gap_2()
@@ -398,6 +416,16 @@ impl View {
             body = body.child(format!("Pause {} to use this timer.", mode.other().label()));
         }
         if mode == Mode::Countdown || m.timer.phase == Phase::Focus {
+            if let Some(entry) = m.latest(mode) {
+                body = body.child(
+                    div()
+                        .w_full()
+                        .truncate()
+                        .text_size(px(12.))
+                        .text_color(cx.theme().muted_foreground)
+                        .child(summary(entry)),
+                );
+            }
             body = body.child(Input::new(&self.notes[mode as usize]).bg(cx.theme().popover));
         }
         body

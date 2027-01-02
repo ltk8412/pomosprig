@@ -41,6 +41,7 @@ fn pause_intervals_remain_attached_to_their_sessions() -> anyhow::Result<()> {
     m.pause(Countdown, &timer, "door", at(6), 6)?;
     assert!(m.reload().is_err());
     m.start(Countdown, at(9), 9)?;
+    assert!(m.latest(Countdown).is_none());
     m.set_draft(Countdown, "Tea".into());
     m.set_draft(Pomodoro, "Reading".into());
     check.execute_batch("CREATE TRIGGER fail BEFORE UPDATE OF state ON sessions BEGIN SELECT RAISE(ABORT,'disk full'); END;")?;
@@ -58,6 +59,10 @@ fn pause_intervals_remain_attached_to_their_sessions() -> anyhow::Result<()> {
     m.tick(at(1554), 1554)?;
     assert_eq!(m.timer.phase, Phase::Short);
     assert_eq!(m.history[0].focus, 1500);
+    for (mode, seconds, note) in [(Pomodoro, 1500, "Reading"), (Countdown, 45, "Tea")] {
+        let last = m.latest(mode).unwrap();
+        assert_eq!((last.seconds, last.note.as_deref()), (seconds, Some(note)));
+    }
     let pauses=check.prepare("SELECT paused_start_utc,paused_end_utc,reason FROM session_pauses WHERE session_id=? ORDER BY paused_start_utc")?.query_map([focus],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?,r.get::<_,String>(2)?)))?.collect::<Result<Vec<_>,_>>()?;
     assert_eq!(pauses, [(3, 53, "call".into()), (60, 64, "water".into())]);
     assert_eq!(

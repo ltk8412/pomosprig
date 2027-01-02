@@ -34,6 +34,8 @@ Pause opens a form that needs a nonblank reason. The clock keeps running until t
 
 Each timer has its own draft. Drafts are saved automatically and survive completion, stop and restart. A completed focus session or countdown stores a trimmed copy; a blank note is stored as none. Breaks hide the field and never store a note.
 
+A line above the field shows that timer's latest completed session: its duration, start and finish times, and note. The date appears only when it finished on another day.
+
 ### History
 
 Completed focus sessions and countdowns are grouped by the local date they finished, newest first, with separate Focus and Timer totals. Each day expands to show durations, start and finish times, and notes. Breaks, paused time and abandoned sessions are excluded.
