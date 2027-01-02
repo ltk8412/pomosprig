@@ -38,3 +38,7 @@ build:
 
 appimage: build
     bash packaging/linux/build.sh
+
+# Regenerate the tray pixels from the application icon (needs ImageMagick)
+tray-icon:
+    magick packaging/linux/pomosprig.png -resize 64x64 -depth 8 rgba:packaging/linux/tray.rgba

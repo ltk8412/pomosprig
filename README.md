@@ -80,5 +80,4 @@ See the [project brief](PROJECT.md) and the [design](docs/design.md).
 ## Asset credits
 
 - [Tabler Icons](https://tabler.io/icons) by Paweł Kuna, © 2020–2026, provided under the [MIT license](desktop/assets/icons/LICENSE). The app embeds the outline SVGs for [Play](https://tabler.io/icons/icon/player-play), [Pause](https://tabler.io/icons/icon/player-pause), [Reset](https://tabler.io/icons/icon/rotate-clockwise), [Timer](https://tabler.io/icons/icon/clock), [History](https://tabler.io/icons/icon/history), [Sound on](https://tabler.io/icons/icon/volume), and [Sound off](https://tabler.io/icons/icon/volume-off).
-- The system tray uses the host desktop’s `alarm-symbolic` icon. Its appearance and license depend on the installed icon theme.
-- PomoSprig’s [Pomodoro tab icon](desktop/assets/icons/tomato.svg), [application icon](packaging/linux/pomosprig.svg) and [synthesized timer cues](src/audio.rs) were created for this project. The audio uses no third-party recordings.
+- PomoSprig’s [Pomodoro tab icon](desktop/assets/icons/tomato.svg), [application and tray icon](packaging/linux/pomosprig.svg) and [synthesized timer cues](src/audio.rs) were created for this project. The audio uses no third-party recordings.
