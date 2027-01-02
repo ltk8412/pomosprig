@@ -18,6 +18,8 @@ The [core](../Cargo.toml) and [desktop](../desktop/Cargo.toml) have separate man
 | Command | Purpose |
 | --- | --- |
 | `just` | List commands |
+| `just run` | Run the debug build |
+| `just seed` | Add sample history and notes to an empty debug database |
 | `just fmt` | Format both packages |
 | `just core-check` | Check formatting, lint the core, and run the core tests |
 | `just check` | Include desktop linting and tray lifecycle tests |
@@ -28,7 +30,7 @@ The [core](../Cargo.toml) and [desktop](../desktop/Cargo.toml) have separate man
 
 ## Debug data
 
-Debug builds, including `just run`, are named **PomoSprig Dev** and keep their config, database and lock file in the gitignored `.dev/` folder of the repository. They ignore the XDG variables and can run beside a release build. Delete the folder to start over. Release builds use the [paths in the README](../README.md#settings).
+Debug builds, including `just run`, are named **PomoSprig Dev** and keep their config, database and lock file in the gitignored `.dev/` folder of the repository. They ignore the XDG variables and can run beside a release build. Delete the folder to start over, and run `just seed` for sample data. Release builds use the [paths in the README](../README.md#settings).
 
 ## AppImage
 

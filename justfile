@@ -11,6 +11,10 @@ setup:
 run:
     cargo run {{desktop}} --locked
 
+# Add sample history and notes to the empty debug database in .dev
+seed:
+    cargo run --locked --example seed
+
 fmt:
     cargo fmt --all
     cargo fmt {{desktop}}

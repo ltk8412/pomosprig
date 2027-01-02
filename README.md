@@ -1,6 +1,15 @@
-# PomoSprig
+<h1 align="center">
+  <img src="packaging/linux/pomosprig.svg" alt="" width="112"><br>
+  PomoSprig
+</h1>
 
 A compact Pomodoro timer, countdown and stopwatch for Linux that keeps a history of your work. Everything stays on your computer. The default rhythm is 25 minutes of focus, a 5-minute short break, and a 15-minute long break after the fourth focus session.
+
+<p align="center">
+  <img src="docs/images/pomodoro.png" alt="Pomodoro tab with a running focus session and a formatted note" width="31%">
+  <img src="docs/images/timer.png" alt="Timer tab with presets and a countdown ready to start" width="31%">
+  <img src="docs/images/history.png" alt="History tab with daily totals and the sessions of one day" width="31%">
+</p>
 
 ## Install
 
