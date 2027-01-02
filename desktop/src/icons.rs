@@ -18,6 +18,7 @@ icons!(
     "player-stop",
     "rotate-clockwise",
     "clock",
+    "stopwatch",
     "tomato",
     "history",
     "volume",

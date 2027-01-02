@@ -4,7 +4,7 @@ How PomoSprig behaves and why, as implemented. This replaces the numbered plans 
 
 ## Timers
 
-There are three tabs: **Pomodoro**, **Timer** and **History**. The app opens on Pomodoro in a resizable 368 × 340 window. Reload config and the speaker toggle sit beside the tabs.
+There are four tabs: **Pomodoro**, **Timer**, **Stopwatch** and **History**. The app opens on Pomodoro in a resizable 400 × 380 window. Reload config and the speaker toggle stay at the bottom right while the page above them scrolls.
 
 ### Pomodoro
 
@@ -22,9 +22,15 @@ There are three tabs: **Pomodoro**, **Timer** and **History**. The app opens on 
 - Minutes accept up to four digits and seconds accept 00 to 59; other typing is ignored. Missing digits become zeros. A total of zero shows an error below the time and disables Start.
 - The time cannot be edited and the presets are disabled while running or paused. Stop and completion both return to the initial time. Stop also records when the session ended, and is disabled when the timer is ready.
 
+### Stopwatch
+
+- Counts up from zero until stopped. It has no pause.
+- Stop saves the elapsed time and note as a completed session and returns to zero. Runs under one second are discarded.
+- If the save fails, the stopwatch keeps running and shows the error.
+
 ### One running timer
 
-Only one timer runs at a time, including breaks. The model rejects Start and Resume while the other timer runs, and the UI disables the button and says which timer to pause. A paused timer keeps its remaining time while the other runs.
+Only one timer runs at a time, including breaks. The model rejects Start and Resume while another timer runs, and the UI disables the button and says which timer to pause or stop. A paused timer keeps its remaining time while another runs.
 
 ### Pausing
 
@@ -32,20 +38,20 @@ Pause opens a form that needs a nonblank reason. The clock keeps running until t
 
 ### Notes
 
-Each timer has its own draft. Drafts are saved automatically and survive completion, stop and restart. A completed focus session or countdown stores a trimmed copy; a blank note is stored as none. Breaks hide the field and never store a note.
+Each timer has its own draft. Drafts are saved automatically and survive completion, stop and restart. A completed focus session, countdown or stopwatch run stores a trimmed copy; a blank note is stored as none. Breaks hide the field and never store a note.
 
 A line above the field shows that timer's latest completed session: its duration, start and finish times, and note. The date appears only when it finished on another day.
 
 ### History
 
-Completed focus sessions and countdowns are grouped by the local date they finished, newest first, with separate Focus and Timer totals. Each day expands to show durations, start and finish times, and notes. Breaks, paused time and abandoned sessions are excluded.
+Completed focus sessions, countdowns and stopwatch runs are grouped by the local date they finished, newest first, with separate Focus, Timer and Stopwatch totals. Each day expands to show durations, start and finish times, and notes. Breaks, paused time and abandoned sessions are excluded.
 
 ## Window and tray
 
 - Closing the window hides it to the tray, and timing continues. Show PomoSprig, or activating the tray icon, opens it again. Only the tray menu offers Quit.
 - Without a tray, closing minimizes the window. If the tray disappears while the window is hidden, the window returns without requesting focus.
 - GPUI 0.2 ends its Linux event loop when the last window closes. `desktop/src/main.rs` therefore alternates between a GPUI application and a blocking tray loop. `Session` and `Model` outlive both. Each loop ticks every 100 ms.
-- Quit saves drafts, retries a pending completion, and stops both timers, recording when their sessions ended. If any of that fails, the app stays open and shows the error.
+- Quit saves drafts, retries a pending completion, and stops every timer, recording when their sessions ended. A running stopwatch is saved as completed. If any of that fails, the app stays open and shows the error.
 
 ## Configuration
 
@@ -61,7 +67,7 @@ Only the speaker toggle and the active Pomodoro preset are written back. `Settin
 
 ### Reloading
 
-Reload is available only when both timers are ready; the model enforces this too. It never writes to the file or changes drafts. A failure keeps the previous settings and shows the error.
+Reload is available only when all timers are ready; the model enforces this too. It never writes to the file or changes drafts. A failure keeps the previous settings and shows the error.
 
 - A changed Pomodoro preset applies at once when focus is ready. During a ready break, possible only after a run halts on a storage error, it waits for the next focus session, and the UI says so.
 - A selected timer preset is refreshed by name. If it was removed, its time stays as a custom value. Typed input is preserved.
@@ -83,14 +89,14 @@ Sessions, pauses and drafts are in `history.sqlite3` under `$XDG_DATA_HOME/pomos
 
 | Table | Contents |
 | --- | --- |
-| `sessions` | One row per started focus session, break or countdown, with its state: in progress, completed or abandoned |
+| `sessions` | One row per started focus session, break, countdown or stopwatch run, with its state: in progress, completed or abandoned |
 | `session_pauses` | One row per confirmed pause, with its reason and start and end times. At most one is open per session |
 | `drafts` | The current note for each timer |
 
 - Timestamps are UTC seconds. Elapsed time uses a monotonic clock, so wall-clock changes do not affect a running timer.
 - Start, pause, resume and stop write to the database before changing the timer, so a failed write leaves it unchanged.
-- Completion advances the timer first and holds the result until it is saved. **Retry save** appears if the write fails, and neither timer can start until it succeeds. Saving updates the existing row, so a retry cannot add a duplicate.
-- Stop and Quit close an open pause, mark the session abandoned and record its end in `finished_utc`. After a crash, the next launch marks unfinished sessions abandoned and leaves an open pause without an end time.
+- Completion advances the timer first and holds the result until it is saved. **Retry save** appears if the write fails, and no timer can start until it succeeds. Saving updates the existing row, so a retry cannot add a duplicate.
+- For Pomodoro and Timer, Stop and Quit close an open pause, mark the session abandoned and record its end in `finished_utc`. After a crash, the next launch marks unfinished sessions abandoned and leaves an open pause without an end time.
 
 ## Sound
 
@@ -98,7 +104,7 @@ Sessions, pauses and drafts are in `history.sqlite3` under `$XDG_DATA_HOME/pomos
 
 | Event | Cue | Duration |
 | --- | --- | --- |
-| Focus or countdown starts | Click | 75 ms |
+| Focus, countdown or stopwatch starts | Click | 75 ms |
 | Focus or countdown ends | Chime | 540 ms |
 | Break starts | Drop | 135 ms |
 | Break ends | Bell | 760 ms |
@@ -120,7 +126,7 @@ The [Linux workflow](../.github/workflows/appimage.yml) runs the checks on pushe
 | `src/timer.rs` | Cycles with zero, one and three short breaks, late ticks, pause and reset |
 | `src/config.rs` | Path resolution, validation, preserved edits, symlinks, inaccessible files, theme values and contrast |
 | `src/audio.rs` | Cue selection and generated samples |
-| `tests/cycle.rs` | One running timer, pauses, breaks, reload rules, failed writes and retries, sound cues |
+| `tests/cycle.rs` | One running timer, pauses, breaks, reload rules, failed writes and retries, sound cues, stopwatch saves |
 | `tests/history.rs` | Daily totals across local midnight |
 | `desktop/src/main.rs` | Hidden completion, restoring from the tray, tray loss |
 

@@ -33,7 +33,7 @@ pub struct View {
     time: Option<[Entity<InputState>; 2]>,
     form: Option<PauseForm>,
     expanded: Option<String>,
-    seconds: [u64; 2],
+    seconds: [u64; 3],
 }
 fn button<F: Fn(&mut View, &mut Window, &mut Context<View>) + 'static>(
     id: &str,
@@ -136,7 +136,7 @@ impl View {
             time: None,
             form: None,
             expanded: None,
-            seconds: [0; 2],
+            seconds: [0; 3],
         }
     }
     pub fn close_to_tray(&self, window: &Window, _cx: &gpui::App) -> bool {
@@ -171,7 +171,7 @@ impl View {
     }
     fn inputs(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         if self.notes.is_empty() {
-            for mode in [Mode::Pomodoro, Mode::Countdown] {
+            for mode in Mode::ALL {
                 let text = self.session.model.borrow().draft(mode).to_owned();
                 let input = cx.new(|cx| {
                     InputState::new(w, cx)
@@ -247,11 +247,10 @@ impl View {
     pub fn poll(&mut self, cx: &mut Context<Self>) {
         let now = Instant::now();
         let mut m = self.session.model.borrow_mut();
-        let before = [m.timer.state, m.countdown.state];
+        let before = Mode::ALL.map(|mode| m.state(mode));
         let error = m.error.clone();
         m.maintain(now, wall_now());
-        let seconds = [Mode::Pomodoro, Mode::Countdown]
-            .map(|mode| m.left(mode, now).as_secs_f64().ceil() as u64);
+        let seconds = Mode::ALL.map(|mode| m.clock(mode, now));
         if self
             .form
             .as_ref()
@@ -260,7 +259,7 @@ impl View {
             self.form = None;
             cx.notify();
         }
-        if before != [m.timer.state, m.countdown.state]
+        if before != Mode::ALL.map(|mode| m.state(mode))
             || seconds != self.seconds
             || error != m.error
         {
@@ -374,24 +373,28 @@ impl View {
                     }
                 }
             }
+            Mode::Stopwatch => {}
         }
-        if mode == Mode::Pomodoro || !ready {
-            let left = display(m.left(mode, Instant::now()).as_secs_f64().ceil() as u64);
-            let (minutes, seconds) = left.split_once(':').unwrap();
+        if mode != Mode::Countdown || !ready {
+            let time = display(m.clock(mode, Instant::now()));
+            let (minutes, seconds) = time.split_once(':').unwrap();
             body = body.child(clock(minutes.to_owned(), seconds.to_owned()));
         }
         let action = match state {
             State::Ready => "Start",
             State::Paused => "Resume",
+            // The stopwatch can only be stopped, so Start stays in place but disabled.
+            State::Running(_) if mode == Mode::Stopwatch => "Start",
             State::Running(_) => "Pause",
         };
-        let blocked = matches!(m.state(mode.other()), State::Running(_));
-        let enabled = !blocked
+        let blocker = m.running().filter(|&r| r != mode);
+        let enabled = blocker.is_none()
+            && (mode != Mode::Stopwatch || ready)
             && !m.needs_retry()
             && (mode != Mode::Countdown || !ready || duration(&m.countdown.input).is_ok());
         let can_stop = match mode {
             Mode::Pomodoro => !m.timer.editable() || m.timer.completed > 0,
-            Mode::Countdown => !ready,
+            Mode::Countdown | Mode::Stopwatch => !ready,
         };
         body = body.child(
             row()
@@ -404,7 +407,7 @@ impl View {
                 )
                 .child(
                     control("stop", "Stop", false, can_stop, cx, move |v, w, cx| {
-                        v.change(|m| m.reset(mode, wall_now()));
+                        v.change(|m| m.stop(mode, Instant::now(), wall_now()));
                         if mode == Mode::Countdown {
                             v.refresh_time(w, cx);
                         }
@@ -412,10 +415,10 @@ impl View {
                     .flex_1(),
                 ),
         );
-        if blocked {
-            body = body.child(format!("Pause {} to use this timer.", mode.other().label()));
+        if let Some(other) = blocker {
+            body = body.child(format!("{} to use this timer.", other.yield_hint()));
         }
-        if mode == Mode::Countdown || m.timer.phase == Phase::Focus {
+        if mode != Mode::Pomodoro || m.timer.phase == Phase::Focus {
             if let Some(entry) = m.latest(mode) {
                 body = body.child(
                     div()
@@ -434,7 +437,7 @@ impl View {
         let m = self.session.model.borrow();
         let mut body = column();
         if m.history.is_empty() {
-            return body.child("Finish a focus session or countdown to see it here.");
+            return body.child("Finish a session to see it here.");
         }
         for day in &m.history {
             let date = day.date.clone();
@@ -442,9 +445,10 @@ impl View {
             body = body.child(button(
                 &date.clone(),
                 &format!(
-                    "{date} · Focus {} · Timer {}",
+                    "{date} · Focus {} · Timer {} · Stopwatch {}",
                     display(day.focus as u64),
-                    display(day.countdown as u64)
+                    display(day.countdown as u64),
+                    display(day.stopwatch as u64)
                 ),
                 open,
                 cx,
@@ -452,7 +456,7 @@ impl View {
             ));
             if open {
                 for entry in &day.entries {
-                    let label = if entry.timer { "Timer" } else { "Pomodoro" };
+                    let label = entry.mode.label();
                     let timestamp =
                         |wall| local_time(wall, "%Y-%m-%d %H:%M:%S").unwrap_or_default();
                     body = body.child(div().rounded_md().p_2().bg(cx.theme().popover).child(
@@ -493,6 +497,7 @@ fn control<F: Fn(&mut View, &mut Window, &mut Context<View>) + 'static>(
 ) -> gpui::Stateful<Div> {
     let icon = match id {
         "Timer" => Some("clock"),
+        "Stopwatch" => Some("stopwatch"),
         "Pomodoro" => Some("tomato"),
         "History" => Some("history"),
         "start" if label == "Pause" => Some("player-pause"),
@@ -550,6 +555,7 @@ impl Render for View {
         let sound = m.settings.config.sound;
         let idle = m.idle();
         let retry = m.needs_retry();
+        let mut footer = None;
         let mut layout = column()
             .p_3()
             .text_size(px(14.))
@@ -581,6 +587,7 @@ impl Render for View {
             for (page, label) in [
                 (Page::Timer(Mode::Pomodoro), "Pomodoro"),
                 (Page::Timer(Mode::Countdown), "Timer"),
+                (Page::Timer(Mode::Stopwatch), "Stopwatch"),
                 (Page::History, "History"),
             ] {
                 nav = nav.child(button(
@@ -591,7 +598,7 @@ impl Render for View {
                     move |v, _, _| v.page = page,
                 ));
             }
-            nav = nav.child(
+            let settings = row().justify_end().px_3().pb_3().child(
                 control("reload", "", false, idle, cx, |v, w, cx| {
                     v.reload(w, cx);
                 })
@@ -602,29 +609,31 @@ impl Render for View {
                     Tooltip::new(if idle {
                         "Reload config"
                     } else {
-                        "Reload config when both timers are idle"
+                        "Reload config when all timers are idle"
                     })
                     .build(w, cx)
                 }),
             );
-            nav = nav.child(
-                button(
-                    if sound { "sound-on" } else { "sound-off" },
-                    "",
-                    false,
-                    cx,
-                    |v, _, _| v.change(Model::sound),
-                )
-                .size(px(28.))
-                .px_0()
-                .tooltip(move |w, cx| {
-                    Tooltip::new(if sound {
-                        "Mute sounds"
-                    } else {
-                        "Enable sounds"
-                    })
-                    .build(w, cx)
-                }),
+            footer = Some(
+                settings.child(
+                    button(
+                        if sound { "sound-on" } else { "sound-off" },
+                        "",
+                        false,
+                        cx,
+                        |v, _, _| v.change(Model::sound),
+                    )
+                    .size(px(28.))
+                    .px_0()
+                    .tooltip(move |w, cx| {
+                        Tooltip::new(if sound {
+                            "Mute sounds"
+                        } else {
+                            "Enable sounds"
+                        })
+                        .build(w, cx)
+                    }),
+                ),
             );
             layout = layout.child(nav);
             if retry {
@@ -638,16 +647,24 @@ impl Render for View {
             });
         }
         div()
-            .id("scroll")
+            .flex()
+            .flex_col()
             .tab_group()
             .size_full()
             .bg(cx.theme().background)
-            .overflow_y_scroll()
             .capture_key_down(cx.listener(|v, e: &gpui::KeyDownEvent, _, cx| {
                 if e.keystroke.key == "escape" && v.form.take().is_some() {
                     cx.notify();
                 }
             }))
-            .child(layout)
+            .child(
+                div()
+                    .id("scroll")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .child(layout),
+            )
+            .children(footer)
     }
 }

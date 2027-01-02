@@ -28,19 +28,20 @@ The [core](Cargo.toml) and [desktop](desktop/Cargo.toml) have separate manifests
 
 - On **Pomodoro**, select a rhythm before starting focus. Press Start once: focus sessions and breaks then follow each other, and the cycle repeats after the long break. Stop ends the run, records when it ended, and returns to the first focus session. The short break count sets how many short breaks precede a long one.
 - On **Timer**, click a preset, or click the minutes or seconds and type a new number, then click Start. Stop ends the countdown, records when it ended, and returns to the initial duration. A fresh start plays a click and completion plays a chime when sound is enabled.
-- One timer can run at a time. Pause opens a reason form. The clock keeps counting until you confirm a nonblank reason. You can then run the other timer or resume the paused one.
-- Each timer keeps its own autosaved note draft. Completed focus sessions and countdowns keep a copy in **History**, grouped by local completion date with separate daily totals. The latest one is also shown above the note field.
+- On **Stopwatch**, click Start to count up from zero. Stop saves the elapsed time and note to History. It cannot be paused, and runs under one second are discarded.
+- One timer can run at a time. Pause opens a reason form. The clock keeps counting until you confirm a nonblank reason. You can then run another timer or resume the paused one.
+- Each timer keeps its own autosaved note draft. Completed focus sessions, countdowns and stopwatch runs keep a copy in **History**, grouped by local completion date with separate daily totals. The latest one is also shown above the note field.
 - Closing the window keeps timing in the tray. Choose **Show PomoSprig** to return or **Quit** to exit. Without a tray watcher the close button minimizes the window.
 
 ### Settings and data
 
-On first launch PomoSprig installs [the default YAML configuration](src/default.yaml) at `$XDG_CONFIG_HOME/pomosprig/config.yaml`, or `~/.config/pomosprig/config.yaml` when the variable is empty, relative, or unset. Edit `pomodoro_presets` and `timer_presets` in file order. Use the reload arrow beside the speaker icon when both timers are ready. A running or paused session disables reload. The active Pomodoro preset and speaker setting persist in the same file. Invalid edits show a diagnostic and preserve the last loaded settings.
+On first launch PomoSprig installs [the default YAML configuration](src/default.yaml) at `$XDG_CONFIG_HOME/pomosprig/config.yaml`, or `~/.config/pomosprig/config.yaml` when the variable is empty, relative, or unset. Edit `pomodoro_presets` and `timer_presets` in file order. Use the reload arrow beside the speaker icon at the bottom right when all timers are ready. A running or paused session disables reload. The active Pomodoro preset and speaker setting persist in the same file. Invalid edits show a diagnostic and preserve the last loaded settings.
 
-Sessions, pause intervals and draft notes live in `$XDG_DATA_HOME/pomosprig/history.sqlite3`, normally `~/.local/share/pomosprig/history.sqlite3`. Notes and pause reasons are plain text. Each pause records its reason and UTC boundaries. Stop and Quit mark unfinished sessions abandoned and record their end time. After an interrupted exit, an unknown pause end stays empty. History shows completed sessions and excludes paused time from duration totals.
+Sessions, pause intervals and draft notes live in `$XDG_DATA_HOME/pomosprig/history.sqlite3`, normally `~/.local/share/pomosprig/history.sqlite3`. Notes and pause reasons are plain text. Each pause records its reason and UTC boundaries. Stop and Quit mark unfinished Pomodoro and Timer sessions abandoned and record their end time. They save a running stopwatch as completed. After an interrupted exit, an unknown pause end stays empty. History shows completed sessions and excludes paused time from duration totals.
 
 ### UI colors
 
-The built-in `black` theme uses a black window, light text and mint accents. Edit the `theme` section in `config.yaml` to override individual colors. Use quoted six-digit RGB values, then click the reload arrow while both timers are ready.
+The built-in `black` theme uses a black window, light text and mint accents. Edit the `theme` section in `config.yaml` to override individual colors. Use quoted six-digit RGB values, then click the reload arrow while all timers are ready.
 
 ```yaml
 theme:
@@ -79,5 +80,5 @@ See the [project brief](PROJECT.md) and the [design](docs/design.md).
 
 ## Asset credits
 
-- [Tabler Icons](https://tabler.io/icons) by Paweł Kuna, © 2020–2026, provided under the [MIT license](desktop/assets/icons/LICENSE). The app embeds the outline SVGs for [Play](https://tabler.io/icons/icon/player-play), [Pause](https://tabler.io/icons/icon/player-pause), [Stop](https://tabler.io/icons/icon/player-stop), [Reload](https://tabler.io/icons/icon/rotate-clockwise), [Timer](https://tabler.io/icons/icon/clock), [History](https://tabler.io/icons/icon/history), [Sound on](https://tabler.io/icons/icon/volume), and [Sound off](https://tabler.io/icons/icon/volume-off).
+- [Tabler Icons](https://tabler.io/icons) by Paweł Kuna, © 2020–2026, provided under the [MIT license](desktop/assets/icons/LICENSE). The app embeds the outline SVGs for [Play](https://tabler.io/icons/icon/player-play), [Pause](https://tabler.io/icons/icon/player-pause), [Stop](https://tabler.io/icons/icon/player-stop), [Reload](https://tabler.io/icons/icon/rotate-clockwise), [Timer](https://tabler.io/icons/icon/clock), [Stopwatch](https://tabler.io/icons/icon/stopwatch), [History](https://tabler.io/icons/icon/history), [Sound on](https://tabler.io/icons/icon/volume), and [Sound off](https://tabler.io/icons/icon/volume-off).
 - PomoSprig’s [Pomodoro tab icon](desktop/assets/icons/tomato.svg), [application and tray icon](packaging/linux/pomosprig.svg) and [synthesized timer cues](src/audio.rs) were created for this project. The audio uses no third-party recordings.

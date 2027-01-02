@@ -1,10 +1,11 @@
+use crate::app::Mode;
 use anyhow::{Context, Result, ensure};
 use chrono::{DateTime, Local};
 use rusqlite::{Connection, OptionalExtension, params};
 use std::{path::Path, time::Duration};
 #[derive(Debug)]
 pub struct Entry {
-    pub timer: bool,
+    pub mode: Mode,
     pub started: i64,
     pub finished: i64,
     pub seconds: i64,
@@ -15,6 +16,7 @@ pub struct Day {
     pub date: String,
     pub focus: i64,
     pub countdown: i64,
+    pub stopwatch: i64,
     pub entries: Vec<Entry>,
 }
 pub struct Store(Connection);
@@ -111,14 +113,14 @@ impl Store {
     }
     pub fn history(&self) -> Result<Vec<Day>> {
         let mut q = self.0.prepare(
-            "SELECT phase='countdown',started_utc,finished_utc,seconds,note FROM sessions
-             WHERE state='completed' AND phase IN ('focus','countdown')
+            "SELECT phase,started_utc,finished_utc,seconds,note FROM sessions
+             WHERE state='completed' AND phase IN ('focus','countdown','stopwatch')
              ORDER BY finished_utc DESC,rowid DESC",
         )?;
         let mut days = Vec::<Day>::new();
         for row in q.query_map([], |r| {
             Ok(Entry {
-                timer: r.get(0)?,
+                mode: Mode::from_key(&r.get::<_, String>(0)?),
                 started: r.get(1)?,
                 finished: r.get(2)?,
                 seconds: r.get(3)?,
@@ -134,11 +136,11 @@ impl Store {
                 });
             }
             let day = days.last_mut().unwrap();
-            if entry.timer {
-                day.countdown += entry.seconds
-            } else {
-                day.focus += entry.seconds
-            };
+            *match entry.mode {
+                Mode::Pomodoro => &mut day.focus,
+                Mode::Countdown => &mut day.countdown,
+                Mode::Stopwatch => &mut day.stopwatch,
+            } += entry.seconds;
             day.entries.push(entry);
         }
         Ok(days)

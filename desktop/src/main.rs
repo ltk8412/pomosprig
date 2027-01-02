@@ -49,7 +49,7 @@ impl Session {
             return false;
         }
         let mut model = self.model.borrow_mut();
-        if let Err(e) = model.quit(pomosprig::app::wall_now()) {
+        if let Err(e) = model.quit(Instant::now(), pomosprig::app::wall_now()) {
             model.error = Some(format!("Could not quit: {e:#}"));
             self.quitting.set(false);
             return false;
@@ -97,7 +97,7 @@ fn show(session: Rc<Session>, focus: bool) {
             gpui_component::init(cx);
             theme::apply(session.model.borrow().settings.config.theme.colors, cx);
             let view = cx.new(|_| View::new(session.clone()));
-            let bounds = Bounds::centered(None, size(px(368.), px(340.)), cx);
+            let bounds = Bounds::centered(None, size(px(400.), px(380.)), cx);
             let options = WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 focus,

@@ -4,9 +4,9 @@
 
 - Launch in a compact window. Keep the timer running when closed to the tray and offer Quit only in the tray menu.
 - Alternate focus sessions with short and long breaks. Start with standard Pomodoro defaults.
-- Run a separate countdown timer. Allow only one timer to run at a time and require a reason to pause.
+- Run a separate countdown timer and a stopwatch. Allow only one timer to run at a time and require a reason to pause. The stopwatch has no pause.
 - Read presets, sound, and theme colors from a YAML file. Preserve the user's formatting and comments when saving.
-- Store sessions, pauses, and optional notes locally in SQLite. Show focus and countdown totals grouped by day in the UI.
+- Store sessions, pauses, and optional notes locally in SQLite. Show focus, countdown and stopwatch totals grouped by day in the UI.
 - Build a Linux AppImage with GitHub Actions.
 
 ## Working agreements
@@ -25,11 +25,12 @@ The root crate `pomosprig` is the UI-free core. `desktop/` is a separate package
 
 ## Architecture
 
-**`Model` (`src/app.rs`) is the hub.** It owns settings, both timers, the SQLite store, note drafts, and an audio callback. The UI and tray code call its methods and read its state. Per-mode data is stored in two-element arrays indexed by `Mode as usize`.
+**`Model` (`src/app.rs`) is the hub.** It owns settings, all timers, the SQLite store, note drafts, and an audio callback. The UI and tray code call its methods and read its state. Per-mode data is stored in arrays indexed by `Mode as usize`.
 
 - Time is always passed in as `now: Instant` (elapsed time) and `wall: i64` (UTC seconds for storage). Tests drive whole cycles this way, using `Model::new` with a temporary store, a temporary config, and a closure that records cues. `Model::open` is the production constructor with XDG paths and a single-instance lock.
-- Only one timer may run, but the other can be paused. Config reload requires both to be `Ready`.
+- Only one timer may run, but Pomodoro and the countdown can be paused meanwhile. Config reload requires all to be `Ready`.
 - `start`, `pause`, and `reset` write to the database before changing in-memory state, so a storage failure leaves the timer unchanged.
+- The UI and Quit call `stop`. For the stopwatch it saves a completed session, then resets it. For the others it calls `reset`, which abandons the session.
 - Completion works the other way round: the timer advances first and the result is held in `pending` until `retry` saves it. New starts are refused while a save is pending. Once a Pomodoro phase is saved, `tick` starts the next one without a start cue.
 - Profile changes apply only while the timer is `editable()`. `apply_profile` is called again after resets and phase changes to pick up deferred ones.
 

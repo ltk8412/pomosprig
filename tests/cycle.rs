@@ -1,6 +1,6 @@
 use pomosprig::{
     app::{
-        Mode::{Countdown, Pomodoro},
+        Mode::{Countdown, Pomodoro, Stopwatch},
         Model,
     },
     audio::Cue,
@@ -74,7 +74,7 @@ fn pause_intervals_remain_attached_to_their_sessions() -> anyhow::Result<()> {
             Some(Cue::Chime)
         ]
     );
-    m.quit(1555)?;
+    m.quit(at(1555), 1555)?;
     drop(m);
     let store = Store::open(path)?;
     assert_eq!(store.draft("focus")?, "Reading");
@@ -106,7 +106,7 @@ fn expire_during_form_and_abandon_paused_runs() -> anyhow::Result<()> {
         m.pause(mode, &id, "call", n, 5)?;
         match i {
             0 => m.reset(mode, 6)?,
-            1 => m.quit(7)?,
+            1 => m.quit(n, 7)?,
             _ => {}
         }
     }
@@ -448,7 +448,7 @@ fn quit_stops_both_timers_and_records_their_end() -> anyhow::Result<()> {
     let id = m.run_id(Pomodoro).unwrap().to_owned();
     m.pause(Pomodoro, &id, "call", now, 20)?;
     m.start(Countdown, now, 30)?;
-    m.quit(40)?;
+    m.quit(now, 40)?;
     assert!(m.idle());
     let rows = Connection::open(&path)?
         .prepare("SELECT phase, state, finished_utc FROM sessions ORDER BY started_utc")?
@@ -461,5 +461,73 @@ fn quit_stops_both_timers_and_records_their_end() -> anyhow::Result<()> {
             ("countdown".into(), "abandoned".into(), 40)
         ]
     );
+    Ok(())
+}
+#[test]
+fn stopwatch_saves_elapsed_time_and_excludes_other_timers() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("test.db");
+    let (settings, _) = Settings::open(dir.path().join("config.yaml"));
+    let cues = Rc::new(RefCell::new(vec![]));
+    let sink = cues.clone();
+    let mut m = Model::new(Store::open(&path)?, settings, move |c| {
+        sink.borrow_mut().push(c)
+    })?;
+    let check = Connection::open(&path)?;
+    let origin = Instant::now();
+    let at = |s| origin + Duration::from_secs(s);
+
+    // A running timer blocks the stopwatch. A paused one does not.
+    m.start(Pomodoro, at(0), 0)?;
+    assert!(m.start(Stopwatch, at(1), 1).is_err());
+    let focus = m.run_id(Pomodoro).unwrap().to_owned();
+    m.pause(Pomodoro, &focus, "call", at(2), 2)?;
+    m.start(Stopwatch, at(10), 10)?;
+    assert!(m.start(Stopwatch, at(11), 11).is_err());
+    let error = m.start(Pomodoro, at(11), 11).unwrap_err().to_string();
+    assert_eq!(error, "Stop Stopwatch first");
+    assert!(m.start(Countdown, at(11), 11).is_err());
+    assert!(m.reload().is_err());
+    let id = m.run_id(Stopwatch).unwrap().to_owned();
+    assert!(m.pause(Stopwatch, &id, "call", at(12), 12).is_err());
+
+    // It never completes by itself, and a failed save keeps it running.
+    m.tick(at(5000), 5000)?;
+    assert_eq!(m.clock(Stopwatch, at(5000)), 4990);
+    m.set_draft(Stopwatch, "  Reading  ".into());
+    check.execute_batch("CREATE TRIGGER fail BEFORE UPDATE OF state ON sessions BEGIN SELECT RAISE(ABORT,'disk full'); END;")?;
+    assert!(m.stop(Stopwatch, at(5001), 5001).is_err());
+    assert_eq!(m.clock(Stopwatch, at(5002)), 4992);
+    check.execute_batch("DROP TRIGGER fail;")?;
+    m.stop(Stopwatch, at(5010), 5010)?;
+    assert_eq!(m.state(Stopwatch), State::Ready);
+    assert_eq!(m.clock(Stopwatch, at(5010)), 0);
+    assert_eq!(m.state(Pomodoro), State::Paused);
+    assert_eq!(m.draft(Stopwatch), "  Reading  ");
+    let last = m.latest(Stopwatch).unwrap();
+    assert_eq!(
+        (
+            last.started,
+            last.finished,
+            last.seconds,
+            last.note.as_deref()
+        ),
+        (10, 5010, 5000, Some("Reading"))
+    );
+    assert!(m.latest(Pomodoro).is_none() && m.latest(Countdown).is_none());
+    assert_eq!(*cues.borrow(), [Some(Cue::Click), Some(Cue::Click)]);
+
+    // Less than a second is discarded. Quit saves a running stopwatch.
+    m.start(Stopwatch, at(5020), 5020)?;
+    m.stop(Stopwatch, at(5020) + Duration::from_millis(999), 5021)?;
+    assert_eq!(m.history.iter().map(|d| d.stopwatch).sum::<i64>(), 5000);
+    m.start(Stopwatch, at(5030), 5030)?;
+    m.quit(at(5040), 5040)?;
+    assert!(m.idle());
+    drop(m);
+    let store = Store::open(path)?;
+    let days = store.history()?;
+    assert_eq!(days.iter().map(|d| d.stopwatch).sum::<i64>(), 5010);
+    assert_eq!(store.draft("stopwatch")?, "  Reading  ");
     Ok(())
 }

@@ -12,6 +12,7 @@ fn totals_follow_local_finish_date_and_kind() -> anyhow::Result<()> {
         ("b", "focus", 10, 1500),
         ("c", "countdown", 20, 210),
         ("d", "short_break", 30, 300),
+        ("e", "stopwatch", 40, 75),
     ] {
         let end = midnight + offset;
         store.start(id, kind, end - seconds)?;
@@ -22,6 +23,7 @@ fn totals_follow_local_finish_date_and_kind() -> anyhow::Result<()> {
     assert_eq!(days.len(), 2);
     assert_eq!(days[0].date, "2027-01-01");
     assert_eq!((days[0].focus, days[0].countdown), (1500, 210));
+    assert_eq!((days[0].stopwatch, days[1].stopwatch), (75, 0));
     assert_eq!((days[1].focus, days[1].countdown), (0, 45));
     Ok(())
 }
