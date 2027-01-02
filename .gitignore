@@ -2,6 +2,8 @@
 /.cocoindex_code/
 /target/
 /desktop/target/
+# Config and database of debug builds
+/.dev/
 
 
 # Created by https://www.toptal.com/developers/gitignore/api/rust

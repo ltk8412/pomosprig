@@ -9,6 +9,7 @@ use gpui::{
 use gpui_component::Root;
 use pomosprig::{
     app::Model,
+    config::{APP_ID, APP_NAME},
     tray::{self, Action},
 };
 use std::{
@@ -132,12 +133,12 @@ fn open(
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         focus,
-        app_id: Some("pomosprig".into()),
+        app_id: Some(APP_ID.into()),
         ..Default::default()
     };
     let handle = cx
         .open_window(options, move |window, cx| {
-            window.set_window_title("PomoSprig");
+            window.set_window_title(APP_NAME);
             let closing = root.clone();
             window.on_window_should_close(cx, move |window, cx| {
                 closing.read(cx).close_to_tray(window, cx)

@@ -36,6 +36,8 @@ The [core](Cargo.toml) and [desktop](desktop/Cargo.toml) have separate manifests
 
 ### Settings and data
 
+Debug builds, including `just run`, are named **PomoSprig Dev** and keep their config, database and lock file in the gitignored `.dev/` folder of the repository. They ignore the XDG variables and can run beside a release build. Delete the folder to start over. The paths below apply to release builds.
+
 On first launch PomoSprig installs [the default YAML configuration](src/default.yaml) at `$XDG_CONFIG_HOME/pomosprig/config.yaml`, or `~/.config/pomosprig/config.yaml` when the variable is empty, relative, or unset. Edit `pomodoro_presets` and `timer_presets` in file order. Use the reload arrow beside the speaker icon at the bottom right when all timers are ready. A running or paused session disables reload. The active Pomodoro preset and speaker setting persist in the same file. Invalid edits show a diagnostic and preserve the last loaded settings.
 
 Sessions, pause intervals and draft notes live in `$XDG_DATA_HOME/pomosprig/history.sqlite3`, normally `~/.local/share/pomosprig/history.sqlite3`. Notes are Markdown. Pause reasons are plain text. Each pause records its reason and UTC boundaries. Stop and Quit mark unfinished Pomodoro and Timer sessions abandoned and record their end time. They save a running stopwatch as completed. After an interrupted exit, an unknown pause end stays empty. History shows completed sessions and excludes paused time from duration totals.

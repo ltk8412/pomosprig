@@ -1,3 +1,4 @@
+use crate::config::{APP_ID, APP_NAME};
 use ksni::{blocking::TrayMethods, menu::StandardItem};
 use std::sync::mpsc::{Receiver, Sender, channel};
 
@@ -14,10 +15,10 @@ pub enum Action {
 struct Icon(Sender<Action>);
 impl ksni::Tray for Icon {
     fn id(&self) -> String {
-        "pomosprig".into()
+        APP_ID.into()
     }
     fn title(&self) -> String {
-        "PomoSprig".into()
+        APP_NAME.into()
     }
     // Sent as pixels because the AppImage does not install a themed icon.
     fn icon_pixmap(&self) -> Vec<ksni::Icon> {
@@ -34,11 +35,12 @@ impl ksni::Tray for Icon {
         true
     }
     fn menu(&self) -> Vec<ksni::MenuItem<Self>> {
-        [("Show PomoSprig", Action::Show), ("Quit", Action::Quit)]
+        let show = format!("Show {APP_NAME}");
+        [(show, Action::Show), ("Quit".into(), Action::Quit)]
             .into_iter()
             .map(|(label, action)| {
                 StandardItem {
-                    label: label.into(),
+                    label,
                     activate: Box::new(move |tray: &mut Self| {
                         let _ = tray.0.send(action);
                     }),

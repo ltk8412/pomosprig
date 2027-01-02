@@ -62,6 +62,10 @@ Completed focus sessions, countdowns and stopwatch runs are grouped by the local
 - GPUI 0.2 ends its Linux event loop when the last window closes. `desktop/src/main.rs` therefore alternates between a GPUI application and a blocking tray loop. `Session` and `Model` outlive both. Each loop ticks every 100 ms.
 - Quit saves drafts, retries a pending completion, and stops every timer, recording when their sessions ended. A running stopwatch is saved as completed. If any of that fails, the app stays open and shows the error.
 
+## Debug and release builds
+
+A debug build, such as `just run`, never touches real data. It keeps `config.yaml`, `history.sqlite3` and the lock file in the gitignored `.dev/` folder of the repository and ignores the XDG variables. Its window, tray item and application ID are named PomoSprig Dev. It can run beside a release build, and each has its own timers. `src/config.rs` makes the choice at compile time from `debug_assertions`. The paths in the following sections apply to release builds.
+
 ## Configuration
 
 Presets, the active Pomodoro preset, sound and theme live in `config.yaml` under `$XDG_CONFIG_HOME/pomosprig`, or `~/.config/pomosprig` when that variable is unset, empty or relative. First launch installs [the default file](../src/default.yaml).
@@ -133,7 +137,7 @@ The [Linux workflow](../.github/workflows/appimage.yml) runs the checks on pushe
 | Location | Coverage |
 | --- | --- |
 | `src/timer.rs` | Cycles with zero, one and three short breaks, late ticks, pause and reset |
-| `src/config.rs` | Path resolution, validation, preserved edits, symlinks, inaccessible files, theme values and contrast |
+| `src/config.rs` | Debug and release paths, validation, preserved edits, symlinks, inaccessible files, theme values and contrast |
 | `src/richtext.rs` | Markdown round trips, literal and older text, style changes, edits |
 | `src/audio.rs` | Cue selection and generated samples |
 | `tests/cycle.rs` | One running timer, pauses, breaks, reload rules, failed writes and retries, sound cues, stopwatch saves |

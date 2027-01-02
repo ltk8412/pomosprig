@@ -10,7 +10,24 @@ use std::{
 };
 
 pub const DEFAULT: &str = include_str!("default.yaml");
+/// The name shown to the user. Debug builds differ so that both can run side by side.
+pub const APP_NAME: &str = if cfg!(debug_assertions) {
+    "PomoSprig Dev"
+} else {
+    "PomoSprig"
+};
+/// The desktop application and tray identifier.
+pub const APP_ID: &str = if cfg!(debug_assertions) {
+    "pomosprig-dev"
+} else {
+    "pomosprig"
+};
+/// The XDG directory for the app's files. Debug builds keep all of them in the repository,
+/// whatever the environment says, so that they never touch real data.
 pub fn app_dir(variable: &str, fallback: &str) -> Result<PathBuf> {
+    if cfg!(debug_assertions) {
+        return Ok(Path::new(env!("CARGO_MANIFEST_DIR")).join(".dev"));
+    }
     resolve_dir(
         std::env::var_os(variable).map(PathBuf::from),
         std::env::var_os("HOME").map(PathBuf::from),
@@ -234,6 +251,22 @@ fn replace_setting(source: &str, key: &str, value: &str) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn debug_builds_use_the_repository() -> Result<()> {
+        let repository = Path::new(env!("CARGO_MANIFEST_DIR"));
+        for (variable, fallback) in [
+            ("XDG_DATA_HOME", ".local/share"),
+            ("XDG_CONFIG_HOME", ".config"),
+        ] {
+            let dir = app_dir(variable, fallback)?;
+            if cfg!(debug_assertions) {
+                assert_eq!(dir, repository.join(".dev"));
+            } else {
+                assert!(dir.ends_with("pomosprig") && !dir.starts_with(repository));
+            }
+        }
+        Ok(())
+    }
     #[test]
     fn xdg_config_path() {
         let home = Some(PathBuf::from("/home/test"));

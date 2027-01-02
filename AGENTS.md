@@ -27,7 +27,7 @@ The root crate `pomosprig` is the UI-free core. `desktop/` is a separate package
 
 **`Model` (`src/app.rs`) is the hub.** It owns settings, all timers, the SQLite store, note drafts, and an audio callback. The UI and tray code call its methods and read its state. Per-mode data is stored in arrays indexed by `Mode as usize`.
 
-- Time is always passed in as `now: Instant` (elapsed time) and `wall: i64` (UTC seconds for storage). Tests drive whole cycles this way, using `Model::new` with a temporary store, a temporary config, and a closure that records cues. `Model::open` is the production constructor with XDG paths and a single-instance lock.
+- Time is always passed in as `now: Instant` (elapsed time) and `wall: i64` (UTC seconds for storage). Tests drive whole cycles this way, using `Model::new` with a temporary store, a temporary config, and a closure that records cues. `Model::open` is the production constructor with a single-instance lock. Release builds use XDG paths. Debug builds use the gitignored `.dev/` folder in the repository and the name PomoSprig Dev, chosen in `src/config.rs`.
 - Only one timer may run, but Pomodoro and the countdown can be paused meanwhile. Config reload requires all to be `Ready`.
 - `start`, `pause`, and `reset` write to the database before changing in-memory state, so a storage failure leaves the timer unchanged.
 - The UI and Quit call `stop`. For the stopwatch it saves a completed session, then resets it. For the others it calls `reset`, which abandons the session.
