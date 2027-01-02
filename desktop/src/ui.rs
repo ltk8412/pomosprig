@@ -5,7 +5,7 @@ use gpui::{
 };
 use gpui_component::ActiveTheme;
 use gpui_component::{
-    input::{Input, InputEvent, InputState},
+    input::{Input, InputEvent, InputState, SelectAll},
     tooltip::Tooltip,
 };
 use pomosprig::{
@@ -30,7 +30,7 @@ pub struct View {
     session: Rc<Session>,
     page: Page,
     notes: Vec<Entity<InputState>>,
-    time: Option<Entity<InputState>>,
+    time: Option<[Entity<InputState>; 2]>,
     form: Option<PauseForm>,
     expanded: Option<String>,
     seconds: [u64; 2],
@@ -43,6 +43,65 @@ fn button<F: Fn(&mut View, &mut Window, &mut Context<View>) + 'static>(
     f: F,
 ) -> gpui::Stateful<Div> {
     control(id, label, primary, true, cx, f)
+}
+const CLOCK_SIZE: gpui::Pixels = px(42.);
+const CLOCK_HEIGHT: gpui::Pixels = px(68.);
+const EMPTY_PART: &str = "00";
+
+/// Minutes and seconds around a fixed colon, shared by the running and editable clocks.
+fn clock(minutes: impl IntoElement, seconds: impl IntoElement) -> Div {
+    div()
+        .flex()
+        .justify_center()
+        .max_w_full()
+        .h(CLOCK_HEIGHT)
+        .line_height(CLOCK_HEIGHT)
+        .text_size(CLOCK_SIZE)
+        .child(minutes)
+        .child(":")
+        .child(seconds)
+}
+/// One number of the ready clock. Clicking selects it so typing replaces it.
+fn clock_part(
+    id: &'static str,
+    input: &Entity<InputState>,
+    w: &Window,
+    cx: &Context<View>,
+) -> gpui::Stateful<Div> {
+    // The input scrolls unless it has more than 10px after its text. Let that space overflow.
+    const TAIL: gpui::Pixels = px(12.);
+    let mut text = input.read(cx).value();
+    if text.is_empty() {
+        text = EMPTY_PART.into();
+    }
+    let run = w.text_style().to_run(text.len());
+    let width = w
+        .text_system()
+        .shape_line(text, CLOCK_SIZE, &[run], None)
+        .width;
+    div()
+        .id(id)
+        .flex_none()
+        .w(width)
+        .rounded_md()
+        .hover(|s| s.bg(cx.theme().popover))
+        .tooltip(move |w, cx| Tooltip::new(format!("Click to edit {id}")).build(w, cx))
+        .on_click(|_, w, cx| w.dispatch_action(Box::new(SelectAll), cx))
+        .child(
+            Input::new(input)
+                .appearance(false)
+                .w(width + TAIL)
+                .min_h(CLOCK_HEIGHT)
+                .p_0()
+                .line_height(CLOCK_HEIGHT)
+                .text_size(CLOCK_SIZE),
+        )
+}
+/// The edited time, with missing digits filled by zeros.
+fn typed_time(inputs: &[Entity<InputState>; 2], cx: &gpui::App) -> String {
+    // SharedString ignores padding, so format plain strings.
+    let [minutes, seconds] = inputs.each_ref().map(|i| i.read(cx).value().to_string());
+    format!("{minutes:0>2}:{seconds:0>2}")
 }
 fn row() -> Div {
     div().flex().items_center().justify_center().gap_2()
@@ -83,12 +142,12 @@ impl View {
         }
         model.report(Ok(()));
         crate::theme::apply(model.settings.config.theme.colors, cx);
-        if let Some(input) = &self.time
-            && input.read(cx).value().as_ref() != model.countdown.input
+        let value = model.countdown.input.clone();
+        drop(model);
+        if let Some(inputs) = &self.time
+            && typed_time(inputs, cx) != value
         {
-            let value = model.countdown.input.clone();
-            drop(model);
-            input.update(cx, |state, cx| state.set_value(value, w, cx));
+            self.refresh_time(w, cx);
         }
         w.refresh();
     }
@@ -119,25 +178,53 @@ impl View {
             self.refresh_time(w, cx);
         }
     }
-    // Replace the editor after a preset or reload. Ignore delayed events from retired editors.
-    fn refresh_time(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        let value = self.session.model.borrow().countdown.input.clone();
-        let input = cx.new(|cx| {
-            InputState::new(w, cx)
-                .placeholder("Minutes:seconds")
-                .default_value(value)
-        });
-        cx.subscribe(&input, |v, input, event: &InputEvent, cx| {
-            if matches!(event, InputEvent::Change) && v.time.as_ref() == Some(&input) {
-                v.session
-                    .model
-                    .borrow_mut()
-                    .edit_time(input.read(cx).value().to_string());
-                cx.notify();
+    fn time_parts(&self) -> [String; 2] {
+        let m = self.session.model.borrow();
+        let (minutes, seconds) = m.countdown.input.split_once(':').unwrap_or_default();
+        [minutes.to_owned(), seconds.to_owned()]
+    }
+    // Show the model's time in the editors, restoring any missing zeros.
+    fn sync_time(&self, w: &mut Window, cx: &mut Context<Self>) {
+        for (input, value) in self.time.iter().flatten().zip(self.time_parts()) {
+            if input.read(cx).value().as_ref() != value {
+                input.update(cx, |state, cx| state.set_value(value, w, cx));
             }
-        })
-        .detach();
-        self.time = Some(input);
+        }
+    }
+    // Replace the editors after a preset or stop. Ignore delayed events from retired editors.
+    fn refresh_time(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let [minutes, seconds] = self.time_parts();
+        let inputs = [(minutes, 4, u32::MAX), (seconds, 2, 59)].map(|(value, digits, max)| {
+            cx.new(|cx| {
+                InputState::new(w, cx)
+                    .placeholder(EMPTY_PART)
+                    .default_value(value)
+                    .validate(move |text, _| {
+                        text.len() <= digits
+                            && text.bytes().all(|b| b.is_ascii_digit())
+                            && text.parse::<u32>().is_ok_and(|n| n <= max)
+                    })
+            })
+        });
+        for input in &inputs {
+            cx.subscribe_in(input, w, |v, input, event: &InputEvent, w, cx| {
+                let Some(inputs) = v.time.as_ref().filter(|t| t.contains(input)) else {
+                    return;
+                };
+                match event {
+                    InputEvent::Change => {
+                        let time = typed_time(inputs, cx);
+                        v.session.model.borrow_mut().edit_time(time);
+                        cx.notify();
+                    }
+                    InputEvent::Focus => w.dispatch_action(Box::new(SelectAll), cx),
+                    InputEvent::Blur => v.sync_time(w, cx),
+                    InputEvent::PressEnter { .. } => w.blur(),
+                }
+            })
+            .detach();
+        }
+        self.time = Some(inputs);
     }
     pub fn poll(&mut self, cx: &mut Context<Self>) {
         let now = Instant::now();
@@ -190,7 +277,7 @@ impl View {
             self.session.model.borrow_mut().report(result);
         }
     }
-    fn timer_page(&self, mode: Mode, cx: &Context<Self>) -> Div {
+    fn timer_page(&self, mode: Mode, w: &Window, cx: &Context<Self>) -> Div {
         let m = self.session.model.borrow();
         let state = m.state(mode);
         let ready = state == State::Ready;
@@ -249,13 +336,21 @@ impl View {
                 }
                 body = body.child(presets);
                 if ready {
-                    body = body
-                        .child(
-                            div()
-                                .text_color(cx.theme().muted_foreground)
-                                .child("Initial time (minutes:seconds)"),
-                        )
-                        .child(Input::new(self.time.as_ref().unwrap()).bg(cx.theme().popover));
+                    body = {
+                        let [minutes, seconds] = self.time.as_ref().unwrap();
+                        let next = seconds.clone();
+                        body.child(clock(
+                            clock_part("minutes", minutes, w, cx).on_key_down(
+                                move |e: &gpui::KeyDownEvent, w, cx| {
+                                    if e.keystroke.key_char.as_deref() == Some(":") {
+                                        next.update(cx, |input, cx| input.focus(w, cx));
+                                    }
+                                },
+                            ),
+                            clock_part("seconds", seconds, w, cx),
+                        ))
+                    };
+
                     if let Err(e) = duration(&m.countdown.input) {
                         body = body.child(div().text_color(cx.theme().danger).child(e.to_string()));
                     }
@@ -263,9 +358,9 @@ impl View {
             }
         }
         if mode == Mode::Pomodoro || !ready {
-            body = body.child(div().text_size(px(42.)).child(display(
-                m.left(mode, Instant::now()).as_secs_f64().ceil() as u64,
-            )));
+            let left = display(m.left(mode, Instant::now()).as_secs_f64().ceil() as u64);
+            let (minutes, seconds) = left.split_once(':').unwrap();
+            body = body.child(clock(minutes.to_owned(), seconds.to_owned()));
         }
         let action = match state {
             State::Ready => "Start",
@@ -510,7 +605,7 @@ impl Render for View {
                 }));
             }
             layout = layout.child(match self.page {
-                Page::Timer(m) => self.timer_page(m, cx),
+                Page::Timer(m) => self.timer_page(m, w, cx),
                 Page::History => self.history(cx),
             });
         }

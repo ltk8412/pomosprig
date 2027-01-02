@@ -17,9 +17,10 @@ There are three tabs: **Pomodoro**, **Timer** and **History**. The app opens on 
 ### Timer
 
 - A one-shot countdown, separate from the Pomodoro cycle. It opens with the first timer preset.
-- Presets fill the minutes:seconds field without starting. A typed value that equals a preset highlights that preset.
-- Input is one or more minute digits, a colon, and two seconds digits from 00 to 59. Zero, signs, fractions and overflow are rejected beside the field, and Start is disabled.
-- The field is hidden and the presets are disabled while running or paused. Stop and completion both return to the initial time. Stop also records when the session ended, and is disabled when the timer is ready.
+- The ready time uses the same large clock as a running countdown. Minutes and seconds are edited separately around a fixed colon. Clicking a number selects it so typing replaces it. Tab or a typed colon moves from minutes to seconds, and Enter finishes.
+- Presets fill the time without starting. A typed value that equals a preset highlights that preset.
+- Minutes accept up to four digits and seconds accept 00 to 59; other typing is ignored. Missing digits become zeros. A total of zero shows an error below the time and disables Start.
+- The time cannot be edited and the presets are disabled while running or paused. Stop and completion both return to the initial time. Stop also records when the session ended, and is disabled when the timer is ready.
 
 ### One running timer
 
