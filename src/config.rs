@@ -60,6 +60,8 @@ fn countdown_time<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<D
 }
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 pub struct Config {
+    #[serde(default)]
+    pub theme: crate::theme::Theme,
     pub sound: bool,
     pub active_pomodoro_preset: String,
     pub pomodoro_presets: Vec<Profile>,
@@ -67,7 +69,8 @@ pub struct Config {
 }
 impl Config {
     fn parse(source: &str) -> Result<Self> {
-        let mut cfg: Self = serde_yaml::from_str(source)?;
+        let mut cfg: Self =
+            serde_path_to_error::deserialize(serde_yaml::Deserializer::from_str(source))?;
         ensure!(
             !cfg.pomodoro_presets.is_empty() && !cfg.timer_presets.is_empty(),
             "Each preset list needs at least one entry"
@@ -274,6 +277,24 @@ mod tests {
         Ok(())
     }
     #[test]
+    fn inaccessible_config_uses_temporary_defaults() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let file = dir.path().join("file");
+        fs::write(&file, "keep")?;
+        // The first parent cannot be created. The second path cannot be read as a file.
+        for path in [file.join("config.yaml"), dir.path().to_owned()] {
+            let (mut settings, error) = Settings::open(path.clone());
+            let error = error.unwrap();
+            assert!(error.contains(&path.display().to_string()), "{error}");
+            assert!(error.contains("temporary defaults"), "{error}");
+            assert_eq!(settings.config, Config::parse(DEFAULT)?);
+            settings.sound()?;
+            assert!(!settings.config.sound);
+        }
+        assert_eq!(fs::read_to_string(&file)?, "keep");
+        Ok(())
+    }
+    #[test]
     fn defaults_validation_and_fallback() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let path = dir.path().join("nested/config.yaml");
@@ -310,5 +331,89 @@ mod tests {
             assert_eq!(duration(s)?.as_secs(), n);
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod theme_tests {
+    use super::*;
+    use crate::theme::{Color, Palette};
+    const BASE: &str = "theme: { base: black }";
+    #[test]
+    fn inherits_black_and_preserves_comments() -> Result<()> {
+        let without = DEFAULT.replace(BASE, "");
+        let black = Palette::default();
+        assert_eq!(black.background, Color(0));
+        assert_eq!(Config::parse(&without)?.theme.colors, black);
+        assert_eq!(Config::parse(DEFAULT)?.theme.colors, black);
+        let yaml = DEFAULT.replace(
+            BASE,
+            "theme:\n  colors:\n    primary_background: '#aAbBcC' # accent",
+        );
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("config.yaml");
+        fs::write(&path, &yaml)?;
+        let (mut settings, error) = Settings::open(path.clone());
+        assert!(error.is_none());
+        let expected = Palette {
+            primary_background: Color(0xaabbcc),
+            ..black
+        };
+        assert_eq!(settings.config.theme.colors, expected);
+        settings.sound()?;
+        assert_eq!(
+            fs::read_to_string(&path)?,
+            yaml.replace("sound: true", "sound: false")
+        );
+        for (invalid, field) in [
+            ("base: light", "base"),
+            ("colors: { typo: '#121212' }", "typo"),
+            ("colors: { text: '#abcd' }", "text"),
+            ("colors: { surface: '#0011gg' }", "surface"),
+        ] {
+            fs::write(
+                &path,
+                DEFAULT.replace(BASE, &format!("theme: {{ {invalid} }}")),
+            )?;
+            let message = format!("{:#}", settings.reload().unwrap_err());
+            assert!(
+                message.contains("theme") && message.contains(field),
+                "{message}"
+            );
+            assert_eq!(settings.config.theme.colors, expected);
+        }
+        Ok(())
+    }
+    #[test]
+    fn enabled_text_contrast() {
+        fn luminance(color: Color) -> f64 {
+            let channel = |shift: u32| {
+                let x = f64::from((color.0 >> shift) & 255) / 255.;
+                if x <= 0.04045 {
+                    x / 12.92
+                } else {
+                    ((x + 0.055) / 1.055).powf(2.4)
+                }
+            };
+            0.2126 * channel(16) + 0.7152 * channel(8) + 0.0722 * channel(0)
+        }
+        let p = Palette::default();
+        for (fg, bg) in [
+            (p.text, p.background),
+            (p.text, p.surface),
+            (p.muted_text, p.background),
+            (p.muted_text, p.surface),
+            (p.control_text, p.control_background),
+            (p.control_text, p.control_hover),
+            (p.primary_text, p.primary_background),
+            (p.primary_text, p.primary_hover),
+            (p.error_text, p.background),
+        ] {
+            let (a, b) = (luminance(fg), luminance(bg));
+            assert!(
+                (a.max(b) + 0.05) / (a.min(b) + 0.05) >= 4.5,
+                "{fg:?} on {bg:?}"
+            );
+        }
     }
 }

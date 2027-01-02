@@ -205,3 +205,124 @@ fn muted_countdown_and_reset() -> anyhow::Result<()> {
     assert_eq!(m.history[0].countdown, 1);
     Ok(())
 }
+#[test]
+fn breaks_enforce_pause_reasons_and_block_reload() -> anyhow::Result<()> {
+    for (breaks, phase, kind, length) in [
+        (3, Phase::Short, "short_break", 300),
+        (0, Phase::Long, "long_break", 900),
+    ] {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("test.db");
+        let config = dir.path().join("config.yaml");
+        let yaml = DEFAULT.replace(
+            "short_breaks_before_long: 3",
+            &format!("short_breaks_before_long: {breaks}"),
+        );
+        fs::write(&config, &yaml)?;
+        let (settings, warning) = Settings::open(config.clone());
+        assert!(warning.is_none());
+        let mut m = Model::new(Store::open(&path)?, settings, |_| {})?;
+        let check = Connection::open(&path)?;
+        let origin = Instant::now();
+        let at = |s| origin + Duration::from_secs(s);
+        m.start(Pomodoro, at(0), 0)?;
+        m.tick(at(1500), 1500)?;
+        assert_eq!(m.timer.phase, phase);
+
+        // A valid edit on disk must stay unread until both timers are ready.
+        fs::write(&config, yaml.replace("sound: true", "sound: false"))?;
+        m.start(Pomodoro, at(1500), 1500)?;
+        let id = m.run_id(Pomodoro).unwrap().to_owned();
+        assert!(m.reload().is_err());
+        assert!(m.select("Deep work").is_err());
+        assert!(m.start(Countdown, at(1501), 1501).is_err());
+        assert!(m.pause(Pomodoro, &id, " \t ", at(1502), 1502).is_err());
+        assert!(matches!(m.state(Pomodoro), State::Running(_)));
+        let pauses = || {
+            check.query_row("SELECT count(*) FROM session_pauses", [], |r| {
+                r.get::<_, i64>(0)
+            })
+        };
+        assert_eq!(pauses()?, 0);
+
+        m.pause(Pomodoro, &id, " door ", at(1510), 1510)?;
+        assert!(m.reload().is_err());
+        assert!(m.settings.config.sound);
+        m.start(Countdown, at(1511), 1511)?;
+        assert!(m.start(Pomodoro, at(1512), 1512).is_err());
+        assert_eq!(m.state(Pomodoro), State::Paused);
+        m.reset(Countdown, 1513)?;
+        assert!(m.reload().is_err());
+
+        // Resume at 1520 with ten seconds elapsed, then expire with the form open.
+        m.start(Pomodoro, at(1520), 1520)?;
+        let end = 1520 + length - 10;
+        assert_eq!(m.left(Pomodoro, at(end - 1)), Duration::from_secs(1));
+        m.pause(Pomodoro, &id, "too late", at(end), end as i64)?;
+        assert_eq!(m.timer.phase, Phase::Focus);
+        assert_eq!(pauses()?, 1);
+        assert_eq!(
+            check.query_row(
+                "SELECT phase, state, seconds, paused_start_utc, paused_end_utc, reason
+                 FROM sessions JOIN session_pauses ON session_id=sessions.id
+                 WHERE sessions.id=?",
+                [&id],
+                |r| Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, i64>(2)?,
+                    r.get::<_, i64>(3)?,
+                    r.get::<_, i64>(4)?,
+                    r.get::<_, String>(5)?,
+                )),
+            )?,
+            (
+                kind.into(),
+                "completed".into(),
+                length as i64,
+                1510,
+                1520,
+                "door".into()
+            )
+        );
+        assert_eq!(m.history[0].entries.len(), 1);
+        m.reload()?;
+        assert!(!m.settings.config.sound);
+    }
+    Ok(())
+}
+#[cfg(unix)]
+#[test]
+fn unwritable_config_keeps_settings_and_running_timer() -> anyhow::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir()?;
+    let folder = dir.path().join("config");
+    let path = folder.join("config.yaml");
+    let (settings, warning) = Settings::open(path.clone());
+    assert!(warning.is_none());
+    let mut m = Model::new(Store::open(":memory:")?, settings, |_| {})?;
+    let now = Instant::now();
+    // Atomic saves need to create a file beside the config.
+    fs::set_permissions(&folder, fs::Permissions::from_mode(0o555))?;
+    if fs::write(folder.join("probe"), "").is_ok() {
+        eprintln!("skipped: this user bypasses directory permissions");
+        return Ok(());
+    }
+    let select = m.select("Deep work");
+    m.start(Pomodoro, now, 0)?;
+    let sound = m.sound();
+    fs::set_permissions(&folder, fs::Permissions::from_mode(0o755))?;
+    assert!(select.is_err());
+    assert!(sound.is_err());
+    assert_eq!(m.settings.config.active().name, "Default");
+    assert_eq!(m.timer.profile.name, "Default");
+    assert!(m.settings.config.sound);
+    assert_eq!(fs::read_to_string(&path)?, DEFAULT);
+    assert_eq!(
+        m.left(Pomodoro, now + Duration::from_secs(10)),
+        Duration::from_secs(1490)
+    );
+    m.sound()?;
+    assert!(!m.settings.config.sound);
+    Ok(())
+}

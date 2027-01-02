@@ -4,5 +4,6 @@ pub mod config;
 pub mod countdown;
 pub mod profile;
 pub mod storage;
+pub mod theme;
 pub mod timer;
 pub mod tray;

@@ -1,3 +1,4 @@
+theme: { base: black }
 sound: true
 active_pomodoro_preset: Default
 pomodoro_presets:

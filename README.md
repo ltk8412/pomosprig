@@ -11,7 +11,7 @@ just setup
 just run
 ```
 
-The [core](Cargo.toml) and [desktop](desktop/Cargo.toml) have separate manifests. Setup uses both lockfiles. The desktop pins GPUI 0.2.2 and gpui-component 0.5.1. Keep [the desktop lockfile](desktop/Cargo.lock) and [the xattr compatibility patch](desktop/vendor/xattr/PATCH.md) together when updating dependencies.
+The [core](Cargo.toml) and [desktop](desktop/Cargo.toml) have separate manifests. Setup uses both lockfiles. The desktop pins GPUI 0.2.2 and gpui-component 0.5.1. When updating the desktop lockfile, review the [xattr compatibility patch](desktop/vendor/xattr/PATCH.md) and the [input selection color patch](desktop/vendor/gpui-component/PATCH.md).
 
 | Command | Purpose |
 | --- | --- |
@@ -37,6 +37,37 @@ The [core](Cargo.toml) and [desktop](desktop/Cargo.toml) have separate manifests
 On first launch PomoSprig installs [the default YAML configuration](src/default.yaml) at `$XDG_CONFIG_HOME/pomosprig/config.yaml`, or `~/.config/pomosprig/config.yaml` when the variable is empty, relative, or unset. Edit `pomodoro_presets` and `timer_presets` in file order. Use the reload arrow beside the speaker icon when both timers are ready. A running or paused session disables reload. The active Pomodoro preset and speaker setting persist in the same file. Invalid edits show a diagnostic and preserve the last loaded settings.
 
 Sessions, pause intervals and draft notes live in `$XDG_DATA_HOME/pomosprig/history.sqlite3`, normally `~/.local/share/pomosprig/history.sqlite3`. Notes and pause reasons are plain text. Each pause records its reason and UTC boundaries. Reset and Quit abandon unfinished sessions. After an interrupted exit, an unknown pause end stays empty. History shows completed sessions and excludes paused time from duration totals.
+
+### UI colors
+
+The built-in `black` theme uses a black window, light text and mint accents. Edit the `theme` section in `config.yaml` to override individual colors. Use quoted six-digit RGB values, then click the reload arrow while both timers are ready.
+
+```yaml
+theme:
+  base: black
+  colors:
+    primary_background: "#FFD166"
+    primary_text: "#121212"
+    focus_ring: "#FFE6A6"
+```
+
+| Config key | Black default | Used for |
+| --- | --- | --- |
+| `background` | `#000000` | Window and page background |
+| `surface` | `#181818` | Input fields, history details, tooltips |
+| `text` | `#F5F5F5` | Headings, timer digits, body and input text |
+| `muted_text` | `#B8B8B8` | Secondary labels and placeholders |
+| `border` | `#808080` | Input outlines and dividers |
+| `control_background` | `#282828` | Inactive tabs, presets, secondary buttons |
+| `control_text` | `#F5F5F5` | Secondary button labels and icons |
+| `control_hover` | `#404040` | Hovered secondary buttons |
+| `primary_background` | `#91E6B5` | Primary action, selected tab and preset |
+| `primary_text` | `#102219` | Text and icons on primary backgrounds |
+| `primary_hover` | `#ABF2C9` | Hovered primary buttons |
+| `disabled_background` | `#202020` | Disabled actions |
+| `disabled_text` | `#999999` | Disabled labels and icons |
+| `focus_ring` | `#99CFFF` | Keyboard focus indicator |
+| `error_text` | `#FF9999` | Validation and storage errors |
 
 ## AppImage
 

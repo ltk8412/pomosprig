@@ -1,5 +1,6 @@
-use crate::Session;
+use crate::{Session, theme::AppColors};
 use gpui::{ClickEvent, Context, Div, Entity, SharedString, Window, div, prelude::*, px, rgb};
+use gpui_component::ActiveTheme;
 use gpui_component::{
     input::{Input, InputEvent, InputState},
     tooltip::Tooltip,
@@ -37,40 +38,7 @@ fn button<F: Fn(&mut View, &mut Window, &mut Context<View>) + 'static>(
     cx: &Context<View>,
     f: F,
 ) -> gpui::Stateful<Div> {
-    let icon = match id {
-        "Timer" => Some("clock"),
-        "Pomodoro" => Some("tomato"),
-        "History" => Some("history"),
-        "start" if label == "Pause" => Some("player-pause"),
-        "start" => Some("player-play"),
-        "reset" | "reload" => Some("rotate-clockwise"),
-        "sound-on" => Some("volume"),
-        "sound-off" => Some("volume-off"),
-        _ => None,
-    };
-    let color = rgb(if primary { 0xffffff } else { 0x27483b });
-    div()
-        .flex()
-        .items_center()
-        .justify_center()
-        .gap_1()
-        .id(SharedString::from(id.to_owned()))
-        .cursor_pointer()
-        .rounded_md()
-        .px_2()
-        .py_1()
-        .text_size(px(13.))
-        .bg(rgb(if primary { 0x27634d } else { 0xe5ece4 }))
-        .text_color(color)
-        .hover(|s| s.opacity(0.78))
-        .when_some(icon, |b, name| {
-            b.child(gpui::svg().path(name).size(px(16.)).text_color(color))
-        })
-        .when(!label.is_empty(), |b| b.child(label.to_owned()))
-        .on_click(cx.listener(move |v, _: &ClickEvent, w, cx| {
-            f(v, w, cx);
-            cx.notify()
-        }))
+    control(id, label, primary, true, cx, f)
 }
 fn row() -> Div {
     div().flex().items_center().justify_center().gap_2()
@@ -102,6 +70,23 @@ impl View {
         let mut m = self.session.model.borrow_mut();
         let result = apply(&mut m);
         m.report(result);
+    }
+    fn reload(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let mut model = self.session.model.borrow_mut();
+        if let Err(error) = model.reload() {
+            model.report(Err(error));
+            return;
+        }
+        model.report(Ok(()));
+        crate::theme::apply(model.settings.config.theme.colors, cx);
+        if let Some(input) = &self.time
+            && input.read(cx).value().as_ref() != model.countdown.input
+        {
+            let value = model.countdown.input.clone();
+            drop(model);
+            input.update(cx, |state, cx| state.set_value(value, w, cx));
+        }
+        w.refresh();
     }
     fn inputs(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         if self.notes.is_empty() {
@@ -211,10 +196,11 @@ impl View {
             Mode::Pomodoro => {
                 for (i, p) in m.settings.config.pomodoro_presets.iter().enumerate() {
                     let name = p.name.clone();
+                    let selected = m.timer.profile.name == p.name;
                     presets = presets.child(control(
                         &format!("p{i}"),
                         &p.name,
-                        m.timer.profile.name == p.name,
+                        selected,
                         m.timer.editable(),
                         cx,
                         move |v, _, _| v.change(|m| m.select(&name)),
@@ -226,10 +212,12 @@ impl View {
                     Phase::Long => "Long break",
                 };
                 let index = u64::from(m.timer.completed) + u64::from(m.timer.phase != Phase::Short);
-                body = body.child(presets).child(format!(
-                    "{phase} · {index} / {}",
-                    u64::from(m.timer.profile.breaks) + 1
-                ));
+                body =
+                    body.child(presets)
+                        .child(div().text_color(cx.theme().muted_foreground).child(format!(
+                            "{phase} · {index} / {}",
+                            u64::from(m.timer.profile.breaks) + 1
+                        )));
                 if !m.timer.editable() && m.timer.profile != *m.settings.config.active() {
                     body = body.child("Preset change applies at the next focus session");
                 }
@@ -238,10 +226,11 @@ impl View {
                 for (i, p) in m.settings.config.timer_presets.iter().enumerate() {
                     let p = p.clone();
                     let label = p.name.clone();
+                    let selected = m.countdown.preset.as_ref() == Some(&label);
                     presets = presets.child(control(
                         &format!("t{i}"),
                         &label,
-                        m.countdown.preset.as_ref() == Some(&label),
+                        selected,
                         ready,
                         cx,
                         move |v, w, cx| {
@@ -257,10 +246,14 @@ impl View {
                 body = body.child(presets);
                 if ready {
                     body = body
-                        .child("Initial time (minutes:seconds)")
-                        .child(Input::new(self.time.as_ref().unwrap()));
+                        .child(
+                            div()
+                                .text_color(cx.theme().muted_foreground)
+                                .child("Initial time (minutes:seconds)"),
+                        )
+                        .child(Input::new(self.time.as_ref().unwrap()).bg(cx.theme().popover));
                     if let Err(e) = duration(&m.countdown.input) {
-                        body = body.child(e.to_string());
+                        body = body.child(div().text_color(cx.theme().danger).child(e.to_string()));
                     }
                 }
             }
@@ -302,7 +295,7 @@ impl View {
             body = body.child(format!("Pause {} to use this timer.", mode.other().label()));
         }
         if mode == Mode::Countdown || m.timer.phase == Phase::Focus {
-            body = body.child(Input::new(&self.notes[mode as usize]));
+            body = body.child(Input::new(&self.notes[mode as usize]).bg(cx.theme().popover));
         }
         body
     }
@@ -331,12 +324,14 @@ impl View {
                     let label = if entry.timer { "Timer" } else { "Pomodoro" };
                     let timestamp =
                         |wall| local_time(wall, "%Y-%m-%d %H:%M:%S").unwrap_or_default();
-                    body = body.child(format!(
-                        "{label} · {}\n{} – {}\n{}",
-                        display(entry.seconds as u64),
-                        timestamp(entry.started),
-                        timestamp(entry.finished),
-                        entry.note.as_deref().unwrap_or("")
+                    body = body.child(div().rounded_md().p_2().bg(cx.theme().popover).child(
+                        format!(
+                            "{label} · {}\n{} – {}\n{}",
+                            display(entry.seconds as u64),
+                            timestamp(entry.started),
+                            timestamp(entry.finished),
+                            entry.note.as_deref().unwrap_or("")
+                        ),
                     ));
                 }
             }
@@ -352,12 +347,58 @@ fn control<F: Fn(&mut View, &mut Window, &mut Context<View>) + 'static>(
     cx: &Context<View>,
     f: F,
 ) -> gpui::Stateful<Div> {
-    button(id, label, primary, cx, move |v, w, cx| {
-        if enabled {
-            f(v, w, cx)
-        }
-    })
-    .when(!enabled, |b| b.opacity(0.45).cursor_default())
+    let icon = match id {
+        "Timer" => Some("clock"),
+        "Pomodoro" => Some("tomato"),
+        "History" => Some("history"),
+        "start" if label == "Pause" => Some("player-pause"),
+        "start" => Some("player-play"),
+        "reset" | "reload" => Some("rotate-clockwise"),
+        "sound-on" => Some("volume"),
+        "sound-off" => Some("volume-off"),
+        _ => None,
+    };
+    let p = cx.global::<AppColors>().0;
+    let (background, foreground, hover) = if !enabled {
+        (
+            p.disabled_background,
+            p.disabled_text,
+            p.disabled_background,
+        )
+    } else if primary {
+        (p.primary_background, p.primary_text, p.primary_hover)
+    } else {
+        (p.control_background, p.control_text, p.control_hover)
+    };
+    let color = rgb(foreground.0);
+    div()
+        .flex()
+        .items_center()
+        .justify_center()
+        .gap_1()
+        .id(SharedString::from(id.to_owned()))
+        .rounded_md()
+        .px_2()
+        .py_1()
+        .text_size(px(13.))
+        .bg(rgb(background.0))
+        .border_1()
+        .border_color(gpui::transparent_black())
+        .text_color(color)
+        .when_some(icon, |b, name| {
+            b.child(gpui::svg().path(name).size(px(16.)).text_color(color))
+        })
+        .when(!label.is_empty(), |b| b.child(label.to_owned()))
+        .when(enabled, |b| {
+            b.cursor_pointer()
+                .tab_index(0)
+                .focus(|s| s.border_color(rgb(p.focus_ring.0)))
+                .hover(|s| s.bg(rgb(hover.0)))
+                .on_click(cx.listener(move |v, _: &ClickEvent, w, cx| {
+                    f(v, w, cx);
+                    cx.notify()
+                }))
+        })
 }
 impl Render for View {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -366,15 +407,18 @@ impl Render for View {
         let sound = m.settings.config.sound;
         let idle = m.idle();
         let retry = m.needs_retry();
-        let mut layout = column().p_3().text_size(px(14.)).text_color(rgb(0x163e30));
+        let mut layout = column()
+            .p_3()
+            .text_size(px(14.))
+            .text_color(cx.theme().foreground);
         for msg in [&m.config_warning, &m.error].into_iter().flatten() {
-            layout = layout.child(div().text_color(rgb(0x983a29)).child(msg.clone()));
+            layout = layout.child(div().text_color(cx.theme().danger).child(msg.clone()));
         }
         drop(m);
         if let Some(f) = &self.form {
             layout = layout
                 .child(format!("Pause {}", f.mode.label()))
-                .child(Input::new(&f.reason))
+                .child(Input::new(&f.reason).bg(cx.theme().popover))
                 .child(
                     row()
                         .child(control(
@@ -406,11 +450,11 @@ impl Render for View {
             }
             nav = nav.child(
                 control("reload", "", false, idle, cx, |v, w, cx| {
-                    v.change(Model::reload);
-                    v.refresh_time(w, cx);
+                    v.reload(w, cx);
                 })
                 .size(px(28.))
                 .px_0()
+                .on_mouse_down(gpui::MouseButton::Left, |_, w, _| w.prevent_default())
                 .tooltip(move |w, cx| {
                     Tooltip::new(if idle {
                         "Reload config"
@@ -452,8 +496,9 @@ impl Render for View {
         }
         div()
             .id("scroll")
+            .tab_group()
             .size_full()
-            .bg(rgb(0xf7f8f2))
+            .bg(cx.theme().background)
             .overflow_y_scroll()
             .capture_key_down(cx.listener(|v, e: &gpui::KeyDownEvent, _, cx| {
                 if e.keystroke.key == "escape" && v.form.take().is_some() {

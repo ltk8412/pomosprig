@@ -37,6 +37,7 @@ version=$(awk -F '"' '/^version =/ {print $2; exit}' desktop/Cargo.toml)
 name="PomoSprig-$version-x86_64.AppImage"
 export LDAI_OUTPUT="$work/$name"
 export APPIMAGE_EXTRACT_AND_RUN=1
+install -Dm644 desktop/vendor/gpui-component/LICENSE-APACHE "$work/AppDir/usr/share/licenses/pomosprig/gpui-component-LICENSE"
 install -Dm644 desktop/assets/icons/LICENSE "$work/AppDir/usr/share/licenses/pomosprig/tabler-icons-LICENSE"
 "$deploy" --appdir "$work/AppDir" --executable desktop/target/release/pomosprig \
     --desktop-file packaging/linux/pomosprig.desktop --icon-file packaging/linux/pomosprig.png \

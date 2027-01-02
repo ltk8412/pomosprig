@@ -1,4 +1,5 @@
 mod icons;
+mod theme;
 mod ui;
 use gpui::{App, Application, Bounds, Timer, WindowBounds, WindowOptions, prelude::*, px, size};
 use gpui_component::Root;
@@ -94,6 +95,7 @@ fn show(session: Rc<Session>, focus: bool) {
         .with_assets(icons::Icons)
         .run(move |cx: &mut App| {
             gpui_component::init(cx);
+            theme::apply(session.model.borrow().settings.config.theme.colors, cx);
             let view = cx.new(|_| View::new(session.clone()));
             let bounds = Bounds::centered(None, size(px(368.), px(340.)), cx);
             let options = WindowOptions {
