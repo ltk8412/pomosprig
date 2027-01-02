@@ -73,7 +73,7 @@ theme:
 
 Run `just appimage` on x86-64 Linux. Packaging uses `linuxdeploy` from your PATH when available. Otherwise the script downloads [linuxdeploy 1-alpha-20251107-1](https://github.com/linuxdeploy/linuxdeploy/releases/tag/1-alpha-20251107-1) with `curl`, verifies its SHA-256 checksum, and caches the tool in `target/tools/`. The first download requires GitHub access. To supply a local AppImage runtime, set [LDAI_RUNTIME_FILE](https://github.com/linuxdeploy/linuxdeploy-plugin-appimage). Running PomoSprig with `just run` or compiling it with `just build` requires no packaging tools.
 
-The [Linux workflow](.github/workflows/appimage.yml) checks and builds the desktop on pushes and pull requests. Version tags starting with `v` and manual runs also package the app. Download and extract the workflow artifact, make the AppImage executable with `chmod +x PomoSprig-*.AppImage`, then launch it. Audio uses the host's `paplay`.
+The [Linux workflow](.github/workflows/appimage.yml) runs the checks on pushes to `main`, pull requests, and manual runs. Only version tags starting with `v` also build the release and package the app. Download and extract the workflow artifact, make the AppImage executable with `chmod +x PomoSprig-*.AppImage`, then launch it. Audio uses the host's `paplay`.
 
 See the [project brief](PROJECT.md) and the [design](docs/design.md).
 

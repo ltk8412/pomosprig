@@ -105,7 +105,7 @@ Cues also play while the window is hidden. Pause, resume, reset and save retries
 
 The UI-free core and the `desktop/` package have separate manifests and lockfiles, so the core can be tested without desktop dependencies. Local work and CI share the `justfile`.
 
-The [Linux workflow](../.github/workflows/appimage.yml) checks and builds on every push and pull request. Version tags and manual runs also package an x86-64 AppImage.
+The [Linux workflow](../.github/workflows/appimage.yml) runs the checks on pushes to `main`, pull requests, and manual runs. Only version tags also build the release and package an x86-64 AppImage.
 
 ## Verification
 
