@@ -173,15 +173,16 @@ impl Settings {
             "Could not update {key} in {}",
             self.path.display()
         );
-        let mut file =
-            tempfile::NamedTempFile::new_in(self.path.parent().unwrap_or(Path::new(".")))?;
+        // Replace the file a symlink points to. Renaming over the link would detach it.
+        let target = fs::canonicalize(&self.path)?;
+        let mut file = tempfile::NamedTempFile::new_in(target.parent().unwrap_or(Path::new(".")))?;
         file.write_all(source.as_bytes())?;
         file.as_file().sync_all()?;
         ensure!(
-            fs::read_to_string(&self.path)? == *old,
+            fs::read_to_string(&target)? == *old,
             "Config changed on disk. Reload before saving."
         );
-        file.persist(&self.path)?;
+        file.persist(&target)?;
         self.source = Some(source);
         self.config = next;
         Ok(())
@@ -274,6 +275,34 @@ mod tests {
         assert!(settings.sound().is_err());
         settings.reload()?;
         settings.sound()?;
+        Ok(())
+    }
+    #[cfg(unix)]
+    #[test]
+    fn saving_keeps_symlinked_config() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let dotfiles = dir.path().join("dotfiles");
+        let config = dir.path().join("config");
+        fs::create_dir_all(&dotfiles)?;
+        fs::create_dir_all(&config)?;
+        let real = dotfiles.join("pomosprig.yaml");
+        fs::write(&real, DEFAULT)?;
+        let link = config.join("config.yaml");
+        std::os::unix::fs::symlink("../dotfiles/pomosprig.yaml", &link)?;
+        let (mut settings, error) = Settings::open(link.clone());
+        assert!(error.is_none());
+        settings.sound()?;
+        settings.select("Deep work")?;
+        assert!(link.is_symlink());
+        assert_eq!(
+            fs::read_to_string(&real)?,
+            DEFAULT
+                .replace("sound: true", "sound: false")
+                .replace("preset: Default", "preset: \"Deep work\"")
+        );
+        fs::write(&real, DEFAULT)?;
+        assert!(settings.sound().is_err());
+        assert_eq!(fs::read_to_string(&real)?, DEFAULT);
         Ok(())
     }
     #[test]
@@ -408,6 +437,8 @@ mod theme_tests {
             (p.primary_text, p.primary_background),
             (p.primary_text, p.primary_hover),
             (p.error_text, p.background),
+            // The focus ring is drawn outside a background-colored gap.
+            (p.focus_ring, p.background),
         ] {
             let (a, b) = (luminance(fg), luminance(bg));
             assert!(

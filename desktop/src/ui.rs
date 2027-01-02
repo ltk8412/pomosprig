@@ -1,5 +1,8 @@
 use crate::{Session, theme::AppColors};
-use gpui::{ClickEvent, Context, Div, Entity, SharedString, Window, div, prelude::*, px, rgb};
+use gpui::{
+    BoxShadow, ClickEvent, Context, Div, Entity, SharedString, Window, div, point, prelude::*, px,
+    rgb,
+};
 use gpui_component::ActiveTheme;
 use gpui_component::{
     input::{Input, InputEvent, InputState},
@@ -9,6 +12,7 @@ use pomosprig::{
     app::{Mode, Model, wall_now},
     config::{display, duration},
     storage::local_time,
+    theme::Palette,
     timer::{Phase, State},
 };
 use std::{rc::Rc, time::Instant};
@@ -339,6 +343,19 @@ impl View {
         body
     }
 }
+// Separate the ring from the fill with a gap in the page color, so that it stays
+// visible when both have similar brightness. It fits the 4 px gap between tabs.
+fn focus_ring(p: Palette) -> Vec<BoxShadow> {
+    [(3., p.focus_ring), (1., p.background)]
+        .map(|(spread, color)| BoxShadow {
+            color: rgb(color.0).into(),
+            offset: point(px(0.), px(0.)),
+            // GPUI draws nothing at zero blur. This is small enough to look solid.
+            blur_radius: px(0.1),
+            spread_radius: px(spread),
+        })
+        .into()
+}
 fn control<F: Fn(&mut View, &mut Window, &mut Context<View>) + 'static>(
     id: &str,
     label: &str,
@@ -378,12 +395,10 @@ fn control<F: Fn(&mut View, &mut Window, &mut Context<View>) + 'static>(
         .gap_1()
         .id(SharedString::from(id.to_owned()))
         .rounded_md()
-        .px_2()
-        .py_1()
+        .px(px(9.))
+        .py(px(5.))
         .text_size(px(13.))
         .bg(rgb(background.0))
-        .border_1()
-        .border_color(gpui::transparent_black())
         .text_color(color)
         .when_some(icon, |b, name| {
             b.child(gpui::svg().path(name).size(px(16.)).text_color(color))
@@ -392,7 +407,7 @@ fn control<F: Fn(&mut View, &mut Window, &mut Context<View>) + 'static>(
         .when(enabled, |b| {
             b.cursor_pointer()
                 .tab_index(0)
-                .focus(|s| s.border_color(rgb(p.focus_ring.0)))
+                .focus(|s| s.shadow(focus_ring(p)))
                 .hover(|s| s.bg(rgb(hover.0)))
                 .on_click(cx.listener(move |v, _: &ClickEvent, w, cx| {
                     f(v, w, cx);
