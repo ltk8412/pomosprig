@@ -5,10 +5,11 @@
 use anyhow::Result;
 use gpui::{
     Action, App, AppContext, Bounds, ClipboardItem, Context, Entity, EntityInputHandler,
-    EventEmitter, FocusHandle, Focusable, InteractiveElement as _, IntoElement, KeyBinding,
-    KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _,
-    Pixels, Point, Render, ScrollHandle, ScrollWheelEvent, SharedString, Styled as _, Subscription,
-    Task, UTF16Selection, Window, actions, div, point, prelude::FluentBuilder as _, px,
+    EventEmitter, FocusHandle, Focusable, HighlightStyle, InteractiveElement as _, IntoElement,
+    KeyBinding, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
+    ParentElement as _, Pixels, Point, Render, ScrollHandle, ScrollWheelEvent, SharedString,
+    Styled as _, Subscription, Task, UTF16Selection, Window, actions, div, point,
+    prelude::FluentBuilder as _, px,
 };
 use ropey::{Rope, RopeSlice};
 use serde::Deserialize;
@@ -263,6 +264,8 @@ pub struct InputState {
     pub(super) mode: InputMode,
     pub(super) text: Rope,
     pub(super) text_wrapper: TextWrapper,
+    /// PomoSprig: styles for byte ranges of a plain multi-line text, sorted and not overlapping.
+    pub(super) text_styles: Vec<(Range<usize>, HighlightStyle)>,
     pub(super) history: History<Change>,
     pub(super) blink_cursor: Entity<BlinkCursor>,
     pub(super) loading: bool,
@@ -370,6 +373,7 @@ impl InputState {
             focus_handle: focus_handle.clone(),
             text: "".into(),
             text_wrapper: TextWrapper::new(text_style.font(), window.rem_size(), None),
+            text_styles: vec![],
             blink_cursor,
             history,
             selected_range: Selection::default(),
@@ -796,6 +800,22 @@ impl InputState {
     /// Return the text [`Rope`] of the input field.
     pub fn text(&self) -> &Rope {
         &self.text
+    }
+
+    /// PomoSprig: the selected byte range. It is empty at the cursor when nothing is selected.
+    pub fn selection(&self) -> Range<usize> {
+        self.selected_range.into()
+    }
+
+    /// PomoSprig: style byte ranges of a plain multi-line text. The ranges must be sorted and
+    /// must not overlap. The caller updates them after the text changes.
+    pub fn set_text_styles(
+        &mut self,
+        styles: Vec<(Range<usize>, HighlightStyle)>,
+        cx: &mut Context<Self>,
+    ) {
+        self.text_styles = styles;
+        cx.notify();
     }
 
     /// Return the (0-based) [`Position`] of the cursor.

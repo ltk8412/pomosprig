@@ -4,7 +4,7 @@ How PomoSprig behaves and why, as implemented. This replaces the numbered plans 
 
 ## Timers
 
-There are four tabs: **Pomodoro**, **Timer**, **Stopwatch** and **History**. The app opens on Pomodoro in a resizable 400 × 380 window. Reload config and the speaker toggle stay at the bottom right while the page above them scrolls.
+There are four tabs: **Pomodoro**, **Timer**, **Stopwatch** and **History**. The app opens on Pomodoro in a resizable window, 400 wide and 80% of the screen height. Reload config and the speaker toggle stay at the bottom right while the page above them scrolls.
 
 ### Pomodoro
 
@@ -38,9 +38,17 @@ Pause opens a form that needs a nonblank reason. The clock keeps running until t
 
 ### Notes
 
+The note is a multi-line field below the timer. It fills the height left in the window, shows at least six lines, and scrolls longer text. Enter starts a new line and Tab moves to the next control.
+
+Three buttons above it, or Ctrl+B and Ctrl+I, set bold, italic and strikethrough. There is no underline because Markdown has none. They change the selection, or the text typed next when nothing is selected, and light up for the styles in effect. Undo covers text but not formatting. Copy and paste use plain text.
+
+The field shows styles, never markers. Notes are stored as Markdown: `**bold**`, `*italic*` and `~~strikethrough~~`. `src/richtext.rs` converts each line separately. It reads with the `markdown` crate, limited to these styles and escapes, and escapes literal markers when writing. Markers cannot express a few combinations, such as a style that ends at punctuation right before a letter. Saving then drops the style that does not fit, never any text. Older plain notes are read the same way, so paired asterisks or underscores in them become styles. Other Markdown, such as lists, stays visible as typed.
+
+GPUI cannot make variable fonts bold. Notes therefore use the first common family installed with separate bold and italic files, such as Noto Sans. Without one, bold and italic are saved but look plain.
+
 Each timer has its own draft. Drafts are saved automatically and survive completion, stop and restart. A completed focus session, countdown or stopwatch run stores a trimmed copy; a blank note is stored as none. Breaks hide the field and never store a note.
 
-A line above the field shows that timer's latest completed session: its duration, start and finish times, and note. The date appears only when it finished on another day.
+A line above the field shows that timer's latest completed session: its duration, start and finish times, and note on a single line. The date appears only when it finished on another day.
 
 ### History
 
@@ -48,6 +56,7 @@ Completed focus sessions, countdowns and stopwatch runs are grouped by the local
 
 ## Window and tray
 
+- GPUI on Wayland knows the screens only after the event loop starts, and the exact scale only once a window is visible. The window opens at an estimated height. If the screen turns out to need another one, it is reopened at the right height, which is kept for the next time.
 - Closing the window hides it to the tray, and timing continues. Show PomoSprig, or activating the tray icon, opens it again. Only the tray menu offers Quit.
 - Without a tray, closing minimizes the window. If the tray disappears while the window is hidden, the window returns without requesting focus.
 - GPUI 0.2 ends its Linux event loop when the last window closes. `desktop/src/main.rs` therefore alternates between a GPUI application and a blocking tray loop. `Session` and `Model` outlive both. Each loop ticks every 100 ms.
@@ -80,7 +89,7 @@ Reload is available only when all timers are ready; the model enforces this too.
 - `src/theme.rs` holds plain RGB values. `desktop/src/theme.rs` maps them to gpui-component. The palette is applied at startup, on reload, and whenever the window is reopened.
 - Selected tabs, presets and the expanded history day use the primary fill.
 - The focus ring is drawn outside each button, separated by a gap in the background color, because the default ring and primary colors have similar brightness.
-- Selected input text uses the primary foreground. This needs the [gpui-component patch](../desktop/vendor/gpui-component/PATCH.md).
+- Selected input text uses the primary foreground. This and the styles in notes need the [gpui-component patch](../desktop/vendor/gpui-component/PATCH.md).
 - Default enabled text meets a 4.5:1 contrast ratio, checked by a test.
 
 ## Storage
@@ -91,7 +100,7 @@ Sessions, pauses and drafts are in `history.sqlite3` under `$XDG_DATA_HOME/pomos
 | --- | --- |
 | `sessions` | One row per started focus session, break, countdown or stopwatch run, with its state: in progress, completed or abandoned |
 | `session_pauses` | One row per confirmed pause, with its reason and start and end times. At most one is open per session |
-| `drafts` | The current note for each timer |
+| `drafts` | The current note for each timer, as Markdown |
 
 - Timestamps are UTC seconds. Elapsed time uses a monotonic clock, so wall-clock changes do not affect a running timer.
 - Start, pause, resume and stop write to the database before changing the timer, so a failed write leaves it unchanged.
@@ -125,9 +134,11 @@ The [Linux workflow](../.github/workflows/appimage.yml) runs the checks on pushe
 | --- | --- |
 | `src/timer.rs` | Cycles with zero, one and three short breaks, late ticks, pause and reset |
 | `src/config.rs` | Path resolution, validation, preserved edits, symlinks, inaccessible files, theme values and contrast |
+| `src/richtext.rs` | Markdown round trips, literal and older text, style changes, edits |
 | `src/audio.rs` | Cue selection and generated samples |
 | `tests/cycle.rs` | One running timer, pauses, breaks, reload rules, failed writes and retries, sound cues, stopwatch saves |
 | `tests/history.rs` | Daily totals across local midnight |
+| `desktop/src/note.rs` | Formatting shortcuts, saved and restored styles |
 | `desktop/src/main.rs` | Hidden completion, restoring from the tray, tray loss |
 
 Check these by hand before a release:

@@ -1,4 +1,8 @@
-use crate::{Session, theme::AppColors};
+use crate::{
+    Session,
+    note::{self, Note},
+    theme::AppColors,
+};
 use gpui::{
     BoxShadow, ClickEvent, Context, Div, Entity, SharedString, Window, div, point, prelude::*, px,
     rgb,
@@ -11,6 +15,7 @@ use gpui_component::{
 use pomosprig::{
     app::{Mode, Model, wall_now},
     config::{display, duration},
+    richtext::{RichText, Style},
     storage::{Entry, local_time},
     theme::Palette,
     timer::{Phase, State},
@@ -29,7 +34,7 @@ struct PauseForm {
 pub struct View {
     session: Rc<Session>,
     page: Page,
-    notes: Vec<Entity<InputState>>,
+    notes: Vec<Note>,
     time: Option<[Entity<InputState>; 2]>,
     form: Option<PauseForm>,
     expanded: Option<String>,
@@ -104,7 +109,7 @@ fn typed_time(inputs: &[Entity<InputState>; 2], cx: &gpui::App) -> String {
     format!("{minutes:0>2}:{seconds:0>2}")
 }
 /// One line about a completed session. The date is left out for today.
-fn summary(entry: &Entry) -> String {
+fn summary(entry: &Entry) -> gpui::StyledText {
     let format = |wall, format| local_time(wall, format).unwrap_or_default();
     let day = format(entry.finished, "%Y-%m-%d");
     let mut text = format!("Last: {} · ", display(entry.seconds as u64));
@@ -116,10 +121,12 @@ fn summary(entry: &Entry) -> String {
         format(entry.started, "%H:%M"),
         format(entry.finished, "%H:%M")
     );
-    if let Some(note) = &entry.note {
-        text += &format!(" · {note}");
+    let mut note = RichText::default();
+    if let Some(markdown) = &entry.note {
+        text += " · ";
+        note = RichText::from_markdown(markdown).flattened();
     }
-    text
+    note::styled(&text, &note)
 }
 fn row() -> Div {
     div().flex().items_center().justify_center().gap_2()
@@ -172,22 +179,23 @@ impl View {
     fn inputs(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         if self.notes.is_empty() {
             for mode in Mode::ALL {
-                let text = self.session.model.borrow().draft(mode).to_owned();
-                let input = cx.new(|cx| {
-                    InputState::new(w, cx)
-                        .placeholder("Session note")
-                        .default_value(text)
-                });
-                cx.subscribe(&input, move |v, input, event: &InputEvent, cx| {
+                let note = Note::new(self.session.model.borrow().draft(mode), w, cx);
+                cx.subscribe(&note.input, move |v, _, event: &InputEvent, cx| {
                     if matches!(event, InputEvent::Change) {
-                        v.session
-                            .model
-                            .borrow_mut()
-                            .set_draft(mode, input.read(cx).value().to_string());
+                        v.notes[mode as usize].sync(cx);
+                        v.save_note(mode);
+                        cx.notify();
                     }
                 })
                 .detach();
-                self.notes.push(input);
+                // Cursor movement and text composed by an input method send no change event.
+                cx.observe(&note.input, move |v, _, cx| {
+                    if v.notes[mode as usize].sync(cx) {
+                        cx.notify();
+                    }
+                })
+                .detach();
+                self.notes.push(note);
             }
         }
         if self.session.model.borrow().countdown.state != State::Ready {
@@ -195,6 +203,58 @@ impl View {
         } else if self.time.is_none() {
             self.refresh_time(w, cx);
         }
+    }
+    #[cfg(test)]
+    pub fn note(&self, mode: Mode) -> &Note {
+        &self.notes[mode as usize]
+    }
+    fn save_note(&self, mode: Mode) {
+        let markdown = self.notes[mode as usize].markdown();
+        self.session.model.borrow_mut().set_draft(mode, markdown);
+    }
+    fn format_note(&mut self, mode: Mode, style: Style, w: &mut Window, cx: &mut Context<Self>) {
+        let note = &mut self.notes[mode as usize];
+        if note.toggle(style, cx) {
+            self.save_note(mode);
+        }
+        let input = &self.notes[mode as usize].input;
+        input.update(cx, |input, cx| input.focus(w, cx));
+        cx.notify();
+    }
+    fn note_field(&self, mode: Mode, cx: &Context<Self>) -> Div {
+        let note = &self.notes[mode as usize];
+        let active = note.active();
+        let mut toolbar = row().justify_start().gap_1();
+        for (id, style, label) in [
+            ("bold", Style::BOLD, "Bold (Ctrl+B)"),
+            ("italic", Style::ITALIC, "Italic (Ctrl+I)"),
+            ("strikethrough", Style::STRIKETHROUGH, "Strikethrough"),
+        ] {
+            let button = button(id, "", active.contains(style), cx, move |v, w, cx| {
+                v.format_note(mode, style, w, cx)
+            });
+            toolbar = toolbar.child(icon_only(button, label));
+        }
+        column()
+            .flex_grow()
+            .flex_shrink_0()
+            .key_context("Note")
+            .on_action(
+                cx.listener(move |v, _: &note::Bold, w, cx| {
+                    v.format_note(mode, Style::BOLD, w, cx)
+                }),
+            )
+            .on_action(cx.listener(move |v, _: &note::Italic, w, cx| {
+                v.format_note(mode, Style::ITALIC, w, cx)
+            }))
+            .child(toolbar)
+            .child(
+                Input::new(&note.input)
+                    .flex_grow()
+                    .flex_shrink_0()
+                    .font_family(note::font_family(cx))
+                    .bg(cx.theme().popover),
+            )
     }
     fn time_parts(&self) -> [String; 2] {
         let m = self.session.model.borrow();
@@ -299,7 +359,7 @@ impl View {
         let state = m.state(mode);
         let ready = state == State::Ready;
         let mut presets = row().flex_wrap();
-        let mut body = column().items_center();
+        let mut body = column().items_center().flex_grow().flex_shrink_0();
         match mode {
             Mode::Pomodoro => {
                 for (i, p) in m.settings.config.pomodoro_presets.iter().enumerate() {
@@ -424,12 +484,13 @@ impl View {
                     div()
                         .w_full()
                         .truncate()
+                        .font_family(note::font_family(cx))
                         .text_size(px(12.))
                         .text_color(cx.theme().muted_foreground)
                         .child(summary(entry)),
                 );
             }
-            body = body.child(Input::new(&self.notes[mode as usize]).bg(cx.theme().popover));
+            body = body.child(self.note_field(mode, cx));
         }
         body
     }
@@ -459,15 +520,25 @@ impl View {
                     let label = entry.mode.label();
                     let timestamp =
                         |wall| local_time(wall, "%Y-%m-%d %H:%M:%S").unwrap_or_default();
-                    body = body.child(div().rounded_md().p_2().bg(cx.theme().popover).child(
-                        format!(
-                            "{label} · {}\n{} – {}\n{}",
-                            display(entry.seconds as u64),
-                            timestamp(entry.started),
-                            timestamp(entry.finished),
-                            entry.note.as_deref().unwrap_or("")
-                        ),
-                    ));
+                    let details = format!(
+                        "{label} · {}\n{} – {}",
+                        display(entry.seconds as u64),
+                        timestamp(entry.started),
+                        timestamp(entry.finished),
+                    );
+                    let note = entry.note.as_deref().map(RichText::from_markdown);
+                    body = body.child(
+                        div()
+                            .rounded_md()
+                            .p_2()
+                            .bg(cx.theme().popover)
+                            .child(details)
+                            .children(note.map(|text| {
+                                div()
+                                    .font_family(note::font_family(cx))
+                                    .child(note::styled("", &text))
+                            })),
+                    );
                 }
             }
         }
@@ -506,6 +577,9 @@ fn control<F: Fn(&mut View, &mut Window, &mut Context<View>) + 'static>(
         "reload" => Some("rotate-clockwise"),
         "sound-on" => Some("volume"),
         "sound-off" => Some("volume-off"),
+        "bold" => Some("bold"),
+        "italic" => Some("italic"),
+        "strikethrough" => Some("strikethrough"),
         _ => None,
     };
     let p = cx.global::<AppColors>().0;
@@ -548,6 +622,14 @@ fn control<F: Fn(&mut View, &mut Window, &mut Context<View>) + 'static>(
                 }))
         })
 }
+/// A square button that explains itself on hover and leaves the focus in place when clicked.
+fn icon_only(button: gpui::Stateful<Div>, label: &'static str) -> gpui::Stateful<Div> {
+    button
+        .size(px(28.))
+        .px_0()
+        .on_mouse_down(gpui::MouseButton::Left, |_, w, _| w.prevent_default())
+        .tooltip(move |w, cx| Tooltip::new(label).build(w, cx))
+}
 impl Render for View {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.inputs(w, cx);
@@ -556,7 +638,10 @@ impl Render for View {
         let idle = m.idle();
         let retry = m.needs_retry();
         let mut footer = None;
+        // Fill the window so that the note can take the remaining height. Scroll when it is small.
         let mut layout = column()
+            .flex_grow()
+            .flex_shrink_0()
             .p_3()
             .text_size(px(14.))
             .text_color(cx.theme().foreground);
@@ -598,43 +683,23 @@ impl Render for View {
                     move |v, _, _| v.page = page,
                 ));
             }
-            let settings = row().justify_end().px_3().pb_3().child(
-                control("reload", "", false, idle, cx, |v, w, cx| {
-                    v.reload(w, cx);
-                })
-                .size(px(28.))
-                .px_0()
-                .on_mouse_down(gpui::MouseButton::Left, |_, w, _| w.prevent_default())
-                .tooltip(move |w, cx| {
-                    Tooltip::new(if idle {
-                        "Reload config"
-                    } else {
-                        "Reload config when all timers are idle"
-                    })
-                    .build(w, cx)
-                }),
-            );
-            footer = Some(
-                settings.child(
-                    button(
-                        if sound { "sound-on" } else { "sound-off" },
-                        "",
-                        false,
-                        cx,
-                        |v, _, _| v.change(Model::sound),
-                    )
-                    .size(px(28.))
-                    .px_0()
-                    .tooltip(move |w, cx| {
-                        Tooltip::new(if sound {
-                            "Mute sounds"
-                        } else {
-                            "Enable sounds"
-                        })
-                        .build(w, cx)
-                    }),
-                ),
-            );
+            let settings = row().justify_end().px_3().pb_3().child(icon_only(
+                control("reload", "", false, idle, cx, |v, w, cx| v.reload(w, cx)),
+                if idle {
+                    "Reload config"
+                } else {
+                    "Reload config when all timers are idle"
+                },
+            ));
+            let (id, label) = if sound {
+                ("sound-on", "Mute sounds")
+            } else {
+                ("sound-off", "Enable sounds")
+            };
+            footer = Some(settings.child(icon_only(
+                button(id, "", false, cx, |v, _, _| v.change(Model::sound)),
+                label,
+            )));
             layout = layout.child(nav);
             if retry {
                 layout = layout.child(button("retry", "Retry save", true, cx, |v, _, _| {
@@ -660,6 +725,8 @@ impl Render for View {
             .child(
                 div()
                     .id("scroll")
+                    .flex()
+                    .flex_col()
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()

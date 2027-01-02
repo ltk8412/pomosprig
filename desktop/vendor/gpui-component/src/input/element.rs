@@ -750,7 +750,7 @@ impl TextElement {
                 diagnostics,
                 ..
             } => (highlighter.borrow(), diagnostics),
-            _ => return None,
+            _ => return plain_text_styles(state, visible_byte_range),
         };
         let highlighter = highlighter.as_ref()?;
 
@@ -920,11 +920,22 @@ impl Element for TextElement {
         cx: &mut App,
     ) -> Self::PrepaintState {
         let style = window.text_style();
-        let font = style.font();
+        let mut font = style.font();
         let text_size = style.font_size.to_pixels(window.rem_size());
 
         self.state.update(cx, |state, cx| {
+            // PomoSprig: the wrapper measures with one font. Use the wider bold one for text
+            // that contains any, so that no line exceeds the width.
+            if let Some(weight) = state.text_styles.iter().find_map(|(_, s)| s.font_weight) {
+                font.weight = weight;
+            }
             state.text_wrapper.set_font(font, text_size, cx);
+            // PomoSprig: wrap for the current width before the first frame and after resizing.
+            // Painting also does this, but too late for the frame that it paints.
+            if state.mode.is_multi_line() && !state.mode.is_code_editor() && state.soft_wrap {
+                let width = bounds.size.width - RIGHT_MARGIN;
+                state.text_wrapper.set_wrap_width(Some(width), cx);
+            }
             state.text_wrapper.prepare_if_need(&state.text, cx);
         });
 
@@ -1059,17 +1070,19 @@ impl Element for TextElement {
         };
 
         // PomoSprig uses an opaque selection background and its paired foreground.
-        // Split only ordinary single-line text at the same byte offsets used to
-        // draw its selection. Keep the original styles for IME and masked text.
-        let runs = if state.mode.is_single_line()
+        // Split only ordinary text at the same byte offsets used to draw its
+        // selection. Keep the original styles for code, IME and masked text.
+        let runs = if !state.mode.is_code_editor()
             && !state.masked
             && state.ime_marked_range.as_ref().is_none_or(|range| range.is_empty())
             && window.is_window_active()
             && !state.selected_range.is_empty()
         {
             let selection = state.selected_range;
-            let start = selection.start.min(selection.end);
-            let end = selection.start.max(selection.end);
+            // Multi-line runs start at the first visible line.
+            let base = if multi_line { visible_start_offset } else { 0 };
+            let start = selection.start.min(selection.end).saturating_sub(base);
+            let end = selection.start.max(selection.end).saturating_sub(base);
             let mut result = runs_for_range(&runs, 0, &(0..start));
             result.extend(runs_for_range(&runs, 0, &(start..end)).into_iter().map(|mut run| {
                 run.color = cx.theme().primary_foreground;
@@ -1080,6 +1093,9 @@ impl Element for TextElement {
         } else {
             runs
         };
+
+        let mut runs = runs;
+        separate_fonts(&mut runs);
 
         let document_colors = state
             .lsp
@@ -1514,6 +1530,68 @@ impl Element for TextElement {
     }
 }
 
+/// PomoSprig: cover the visible text with the caller's styles and the IME underline.
+fn plain_text_styles(
+    state: &InputState,
+    visible: Range<usize>,
+) -> Option<Vec<(Range<usize>, HighlightStyle)>> {
+    if state.text_styles.is_empty() || state.masked {
+        return None;
+    }
+    let marked = state.ime_marked_range.map(|range| {
+        let underline = UnderlineStyle {
+            thickness: px(1.),
+            ..Default::default()
+        };
+        let style = HighlightStyle {
+            underline: Some(underline),
+            ..Default::default()
+        };
+        (range.start..range.end, style)
+    });
+    let styles = gpui::combine_highlights(state.text_styles.iter().cloned(), marked);
+    Some(fill_gaps(styles, visible))
+}
+
+/// PomoSprig: GPUI 0.2 shapes neighboring runs with the first one's font unless their color or
+/// decoration differs. Give them an invisible difference in opacity.
+fn separate_fonts(runs: &mut [TextRun]) {
+    for i in 1..runs.len() {
+        let (previous, run) = (runs[i - 1].clone(), &mut runs[i]);
+        if previous.font != run.font
+            && previous.color == run.color
+            && previous.underline == run.underline
+            && previous.strikethrough == run.strikethrough
+        {
+            run.color.a *= 0.999;
+        }
+    }
+}
+
+/// PomoSprig: clip sorted ranges to the visible text and add unstyled ranges between them.
+fn fill_gaps(
+    styles: impl IntoIterator<Item = (Range<usize>, HighlightStyle)>,
+    visible: Range<usize>,
+) -> Vec<(Range<usize>, HighlightStyle)> {
+    let mut result = vec![];
+    let mut cursor = visible.start;
+    for (range, style) in styles {
+        let range = range.start.max(cursor)..range.end.min(visible.end);
+        if range.is_empty() {
+            continue;
+        }
+        if cursor < range.start {
+            result.push((cursor..range.start, HighlightStyle::default()));
+        }
+        cursor = range.end;
+        result.push((range, style));
+    }
+    if cursor < visible.end {
+        result.push((cursor..visible.end, HighlightStyle::default()));
+    }
+    result
+}
+
 /// Get the runs for the given range.
 ///
 /// The range is the byte range of the wrapped line.
@@ -1618,6 +1696,40 @@ fn split_runs_by_bg_segments(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_separate_fonts() {
+        let plain = TextStyle::default().to_run(3);
+        let mut bold = plain.clone();
+        bold.font.weight = gpui::FontWeight::BOLD;
+        let mut runs = [plain.clone(), bold, plain.clone(), plain.clone()];
+        separate_fonts(&mut runs);
+        assert_ne!(runs[0].color, runs[1].color);
+        assert_ne!(runs[1].color, runs[2].color);
+        assert_eq!(runs[2], plain);
+        assert_eq!(runs[3], plain);
+    }
+
+    #[test]
+    fn test_fill_gaps() {
+        let bold = HighlightStyle {
+            font_weight: Some(gpui::FontWeight::BOLD),
+            ..Default::default()
+        };
+        let plain = HighlightStyle::default();
+        let styles = [(0..4, bold), (6..8, bold), (12..20, bold)];
+        assert_eq!(
+            fill_gaps(styles, 2..14),
+            [
+                (2..4, bold),
+                (4..6, plain),
+                (6..8, bold),
+                (8..12, plain),
+                (12..14, bold)
+            ]
+        );
+        assert_eq!(fill_gaps([], 3..5), [(3..5, plain)]);
+    }
 
     #[test]
     fn test_runs_for_range() {

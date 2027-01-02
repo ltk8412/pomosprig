@@ -22,7 +22,10 @@ icons!(
     "tomato",
     "history",
     "volume",
-    "volume-off"
+    "volume-off",
+    "bold",
+    "italic",
+    "strikethrough"
 );
 
 impl AssetSource for Icons {

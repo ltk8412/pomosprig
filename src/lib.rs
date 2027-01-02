@@ -3,6 +3,7 @@ pub mod audio;
 pub mod config;
 pub mod countdown;
 pub mod profile;
+pub mod richtext;
 pub mod stopwatch;
 pub mod storage;
 pub mod theme;

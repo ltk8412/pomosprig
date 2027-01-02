@@ -30,6 +30,7 @@ The [core](Cargo.toml) and [desktop](desktop/Cargo.toml) have separate manifests
 - On **Timer**, click a preset, or click the minutes or seconds and type a new number, then click Start. Stop ends the countdown, records when it ended, and returns to the initial duration. A fresh start plays a click and completion plays a chime when sound is enabled.
 - On **Stopwatch**, click Start to count up from zero. Stop saves the elapsed time and note to History. It cannot be paused, and runs under one second are discarded.
 - One timer can run at a time. Pause opens a reason form. The clock keeps counting until you confirm a nonblank reason. You can then run another timer or resume the paused one.
+- Write a session note in the field below the timer. Use the buttons above it, or Ctrl+B and Ctrl+I, for bold, italic and strikethrough. Long notes scroll.
 - Each timer keeps its own autosaved note draft. Completed focus sessions, countdowns and stopwatch runs keep a copy in **History**, grouped by local completion date with separate daily totals. The latest one is also shown above the note field.
 - Closing the window keeps timing in the tray. Choose **Show PomoSprig** to return or **Quit** to exit. Without a tray watcher the close button minimizes the window.
 
@@ -37,7 +38,7 @@ The [core](Cargo.toml) and [desktop](desktop/Cargo.toml) have separate manifests
 
 On first launch PomoSprig installs [the default YAML configuration](src/default.yaml) at `$XDG_CONFIG_HOME/pomosprig/config.yaml`, or `~/.config/pomosprig/config.yaml` when the variable is empty, relative, or unset. Edit `pomodoro_presets` and `timer_presets` in file order. Use the reload arrow beside the speaker icon at the bottom right when all timers are ready. A running or paused session disables reload. The active Pomodoro preset and speaker setting persist in the same file. Invalid edits show a diagnostic and preserve the last loaded settings.
 
-Sessions, pause intervals and draft notes live in `$XDG_DATA_HOME/pomosprig/history.sqlite3`, normally `~/.local/share/pomosprig/history.sqlite3`. Notes and pause reasons are plain text. Each pause records its reason and UTC boundaries. Stop and Quit mark unfinished Pomodoro and Timer sessions abandoned and record their end time. They save a running stopwatch as completed. After an interrupted exit, an unknown pause end stays empty. History shows completed sessions and excludes paused time from duration totals.
+Sessions, pause intervals and draft notes live in `$XDG_DATA_HOME/pomosprig/history.sqlite3`, normally `~/.local/share/pomosprig/history.sqlite3`. Notes are Markdown. Pause reasons are plain text. Each pause records its reason and UTC boundaries. Stop and Quit mark unfinished Pomodoro and Timer sessions abandoned and record their end time. They save a running stopwatch as completed. After an interrupted exit, an unknown pause end stays empty. History shows completed sessions and excludes paused time from duration totals.
 
 ### UI colors
 

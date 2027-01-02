@@ -19,4 +19,5 @@ gpui-component = { path = "vendor/gpui-component" }
 xattr = { path = "vendor/xattr" }
 
 [dev-dependencies]
+gpui = { version = "=0.2.2", features = ["test-support"] }
 tempfile = "3"

@@ -2,7 +2,7 @@
 
 [PROJECT.md](PROJECT.md) defines the scope of this Rust and GPUI Pomodoro timer. See the [design](docs/design.md) for current behavior and the reasons behind it, and the [README](README.md) for user-facing behavior and the theme key table.
 
-- Launch in a compact window. Keep the timer running when closed to the tray and offer Quit only in the tray menu.
+- Launch in a narrow window at 80% of the screen height. Keep the timer running when closed to the tray and offer Quit only in the tray menu.
 - Alternate focus sessions with short and long breaks. Start with standard Pomodoro defaults.
 - Run a separate countdown timer and a stopwatch. Allow only one timer to run at a time and require a reason to pause. The stopwatch has no pause.
 - Read presets, sound, and theme colors from a YAML file. Preserve the user's formatting and comments when saving.

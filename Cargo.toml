@@ -7,6 +7,7 @@ edition = "2024"
 anyhow = "1"
 chrono = "0.4.45"
 ksni = { version = "0.3.6", features = ["blocking"] }
+markdown = "1"
 rusqlite = { version = "0.41", features = ["bundled"] }
 uuid = { version = "1", features = ["v4"] }
 
