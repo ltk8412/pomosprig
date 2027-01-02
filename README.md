@@ -6,8 +6,8 @@ A compact Pomodoro timer, countdown and stopwatch for Linux that keeps a history
 
 PomoSprig is an AppImage for x86-64 Linux, so there is nothing to install. It needs a graphical session with working graphics drivers. Sound needs `paplay` (Ubuntu package `pulseaudio-utils`) and a PulseAudio-compatible server.
 
-1. Sign in to GitHub and open the latest successful run for a version tag under [Linux desktop](https://github.com/ltk8412/pomosprig/actions/workflows/appimage.yml). Download the `PomoSprig-x86_64` artifact. If it has expired, [build the AppImage yourself](docs/development.md#appimage).
-2. Extract it and make the AppImage executable: `chmod +x PomoSprig-*.AppImage`
+1. Download `PomoSprig-<version>-x86_64.AppImage` from the [latest release](https://github.com/ltk8412/pomosprig/releases/latest).
+2. Make it executable: `chmod +x PomoSprig-*.AppImage`
 3. Open the AppImage.
 
 ## Use the timers

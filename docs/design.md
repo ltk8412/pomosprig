@@ -128,7 +128,7 @@ Cues also play while the window is hidden. Automatic starts play only the cue fo
 
 The UI-free core and the `desktop/` package have separate manifests and lockfiles, so the core can be tested without desktop dependencies. Local work and CI share the `justfile`.
 
-The [Linux workflow](../.github/workflows/appimage.yml) runs the checks on pushes to `main`, pull requests, and manual runs. Only version tags also build the release and package an x86-64 AppImage.
+The [Linux workflow](../.github/workflows/appimage.yml) runs the checks on pushes to `main`, pull requests, and manual runs. Only version tags also build the release, package an x86-64 AppImage and publish it in a GitHub release.
 
 ## Verification
 
